@@ -59,6 +59,33 @@ namespace MoreFood_KFC
             return "";
         }
 
+        // 复制人模型：取不到身份时按普通复制人算（本事件的候选已排除仿生人）
+        internal static Tag ModelOf(GameObject dupe)
+        {
+            MinionIdentity id = dupe != null ? dupe.GetComponent<MinionIdentity>() : null;
+            return id != null ? id.model : new Tag("Minion");
+        }
+
+        // 可抽技能：与原版技能界面同口径（未废弃 / DLC 相符 / 模型相符 / 未掌握 / 特质允许 / 前置已掌握）
+        internal static bool SkillPickable(Database.Skill s, MinionResume r, Tag model)
+        {
+            if (s == null || string.IsNullOrEmpty(s.Id) || r == null) return false;
+            if (s.deprecated) return false;
+            if (!global::Game.IsCorrectDlcActiveForCurrentSave(s)) return false;
+            if (s.requiredDuplicantModel != null && !(model == s.requiredDuplicantModel)) return false;
+            if (r.HasMasteredSkill(s.Id)) return false;
+            if (!r.IsAbleToLearnSkill(s.Id)) return false;
+            if (s.priorSkills != null)
+            {
+                for (int i = 0; i < s.priorSkills.Count; i++)
+                {
+                    string p = s.priorSkills[i];
+                    if (!string.IsNullOrEmpty(p) && !r.HasMasteredSkill(p)) return false;
+                }
+            }
+            return true;
+        }
+
         private static string PrefabIdOf(GameObject go)
         {
             KPrefabID pid = go.GetComponent<KPrefabID>();

@@ -117,13 +117,10 @@ namespace MoreFood_KFC
                 {
                     MinionResume r = dupes[i].GetComponent<MinionResume>();
                     if (r == null) continue;
+                    Tag model = ModelOf(dupes[i]);
                     for (int k = 0; k < skills.Count; k++)
                     {
-                        Database.Skill s = skills[k];
-                        if (s == null || string.IsNullOrEmpty(s.Id)) continue;
-                        if (r.HasMasteredSkill(s.Id)) continue;
-                        if (!r.IsAbleToLearnSkill(s.Id)) continue;
-                        return true;
+                        if (SkillPickable(skills[k], r, model)) return true;
                     }
                 }
             }

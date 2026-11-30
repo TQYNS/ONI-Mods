@@ -56,6 +56,7 @@ namespace MoreFood_KFC
             optionalPatchesInstalled = true;
             TryPatch(harmony, typeof(DiseaseDropper.Instance), "StartSM",
                 typeof(SpaceRealEventsDropperStartPatch), "Postfix");
+            ImpactorCrashGuard.Install(harmony);
         }
 
         private static void TryPatch(Harmony harmony, Type target, string methodName,

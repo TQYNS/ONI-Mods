@@ -211,6 +211,36 @@ namespace MoreFood_KFC
             return SpaceCfg.Ring(c) > visibleEdgeRing && !IsSub(c);
         }
 
+        // 空白格：星外区里没有任何实体的格，视觉层不绘制，望远镜不该把它当探测目标
+        internal bool IsBlank(AxialI c)
+        {
+            return IsVoid(c) && !HasEntity(c);
+        }
+
+        internal static bool HasEntity(AxialI c)
+        {
+            ClusterGrid grid = ClusterGrid.Instance;
+            if (grid == null)
+            {
+                return false;
+            }
+            List<ClusterGridEntity> list;
+            if (!grid.cellContents.TryGetValue(c, out list) || list == null)
+            {
+                return false;
+            }
+            for (int i = 0; i < list.Count; i++)
+            {
+                // 星图格库存板只是格子标记（打捞点/旧站点落下的），不算"这里有东西"
+                if (list[i] is StarmapHexCellInventoryVisuals)
+                {
+                    continue;
+                }
+                return true;
+            }
+            return false;
+        }
+
         internal static SpaceZones Build(ClusterGrid grid, bool hasFakeHint, AxialI fakeHint)
         {
             SpaceZones z = new SpaceZones();
@@ -296,7 +326,7 @@ namespace MoreFood_KFC
             z.subCenter = SpaceCfg.Mk(z.subCenterDistance, 0);
             BuildSub(z, grid);
 
-            z.subRiftCell = hasFakeHint && z.IsSub(fakeHint) ? fakeHint : PickRandomSubCell(z, grid);
+            z.subRiftCell = hasFakeHint && z.IsSub(fakeHint) ? fakeHint : PickStableSubCell(z, grid);
             z.dangerSector = PickDangerSector(grid, z);
             BuildDanger(z, grid);
             BuildStations(z, grid, cm, planets, worldIds, planetTypes);
@@ -352,7 +382,9 @@ namespace MoreFood_KFC
             }
         }
 
-        private static AxialI PickRandomSubCell(SpaceZones z, ClusterGrid grid)
+        // 裂缝格必须可复现：以前用 Random.Range，同一份存档两次读档会给出不同格，
+        //   连带危险区扇区（按裂缝偏移算）一起漂，黑市就每次读档搬一次家
+        private static AxialI PickStableSubCell(SpaceZones z, ClusterGrid grid)
         {
             List<AxialI> free = new List<AxialI>();
             for (int i = 0; i < z.subCells.Count; i++)
@@ -366,11 +398,37 @@ namespace MoreFood_KFC
             {
                 return z.subCenter;
             }
-            return free[Random.Range(0, free.Count)];
+            return free[SpaceCfg.StableHash(z.subCenter, 71) % free.Count];
+        }
+
+        // 已有我方站点占着的扇区最优先：扇区一旦定下就不再跟算法漂，黑市才不会每次读档换地方
+        private static AxialI StationInDanger(ClusterGrid grid, SpaceZones z)
+        {
+            foreach (KeyValuePair<AxialI, List<ClusterGridEntity>> kv in grid.cellContents)
+            {
+                int r = SpaceCfg.Ring(kv.Key);
+                if (r < z.dangerRingLo || r > z.dangerRingHi || kv.Value == null)
+                {
+                    continue;
+                }
+                for (int i = 0; i < kv.Value.Count; i++)
+                {
+                    if (kv.Value[i] is SpaceStation)
+                    {
+                        return kv.Key;
+                    }
+                }
+            }
+            return SpaceCfg.Mk(int.MinValue, int.MinValue);
         }
 
         private static int PickDangerSector(ClusterGrid grid, SpaceZones z)
         {
+            AxialI held = StationInDanger(grid, z);
+            if (held.Q != int.MinValue)
+            {
+                return SpaceCfg.Sector(held);
+            }
             AxialI offset = SpaceCfg.Mk(z.subRiftCell.Q - z.subCenter.Q, z.subRiftCell.R - z.subCenter.R);
             int start = SpaceCfg.StableHash(offset, 31) % 6;
             int bestSector = start;
@@ -488,7 +546,24 @@ namespace MoreFood_KFC
                     order.Add(i);
                 }
             }
-            order.Sort(delegate(int a, int b) { return dists[a].CompareTo(dists[b]); });
+            // 距离相同必须再比 id/坐标：List.Sort 不稳定，同距星球换序会让站点整排搬家
+            order.Sort(delegate(int a, int b)
+            {
+                int d = dists[a].CompareTo(dists[b]);
+                if (d != 0)
+                {
+                    return d;
+                }
+                if (ids[a] != ids[b])
+                {
+                    return ids[a].CompareTo(ids[b]);
+                }
+                if (planets[a].Q != planets[b].Q)
+                {
+                    return planets[a].Q.CompareTo(planets[b].Q);
+                }
+                return planets[a].R.CompareTo(planets[b].R);
+            });
 
             HashSet<AxialI> taken = new HashSet<AxialI>();
             int count = 0;
@@ -498,6 +573,10 @@ namespace MoreFood_KFC
                 AxialI planet = planets[i];
 
                 AxialI orbit = FindOrbitWithStation(grid, planet);
+                if (orbit.Q != int.MinValue && taken.Contains(orbit))
+                {
+                    orbit = SpaceCfg.Mk(int.MinValue, int.MinValue);   // 同格被占：换 hash 顺延，别两站叠一格
+                }
                 if (orbit.Q == int.MinValue)
                 {
                     orbit = DeterministicOrbit(grid, planet, taken);
@@ -575,6 +654,7 @@ namespace MoreFood_KFC
             return false;
         }
 
+        // 只认原版实体：我方站点/怪物/残骸带/任务点/裂缝会随游戏进程增减，算进"占用"会让危险区与子图空位跟着漂
         private static bool IsOccupied(ClusterGrid grid, AxialI cell)
         {
             List<ClusterGridEntity> list;
@@ -582,21 +662,15 @@ namespace MoreFood_KFC
             {
                 return false;
             }
-            for (int i = 0; i < list.Count; i++)
-            {
-                if (!(list[i] is SpaceRift) && !(list[i] is SpaceStation))
-                {
-                    return true;
-                }
-            }
-            return false;
+            return !IsOnlyOurs(list);
         }
 
         // 实锤：这里只认原版实体 —— 我们自己的星图实体一个都不能漏。
         private static bool IsOurs(ClusterGridEntity e)
         {
             return e is SpaceRift || e is SpaceStation || e is SpaceQuestSite
-                || e is SpaceMonster || e is SpaceLootField;
+                || e is SpaceMonster || e is SpaceLootField
+                || e is StarmapHexCellInventoryVisuals;   // 格子库存板：跟着打捞点/旧站点落的标记，不是原版内容
         }
 
         private static bool IsOnlyOurs(List<ClusterGridEntity> list)

@@ -123,12 +123,7 @@ namespace MoreFood_KFC
             }
         }
 
-        //
-        // 计量口径（本轮核心修复）：每「份」的质量。
-        // 批量物资（食物、材料）按 kg 计 ⇒ 1kg = 1 份；单件物品（工艺品/模块/弹药）按 prefab 自身的
-        // 单位质量计 ⇒ 工艺品 25kg = 1 份。旧实现全链路把 PrimaryElement.Mass 当份数用，
-        // 于是 2 件工艺品（2×25kg）被显示成「持有 50」，卖出 20 时还会把一件工艺品的质量切掉 20kg。
-        //
+        // 每「份」的质量：散装物资 1 份 = 1kg，单件物品取自身单位质量。
         internal static float UnitMass(Tag tag)
         {
             GameObject prefab = Assets.TryGetPrefab(tag);
@@ -137,10 +132,27 @@ namespace MoreFood_KFC
             return m > MinMass ? m : 1f;
         }
 
-        // 该 Tag 是否以「份」而非 kg 计量（工艺品 / 模块 / 弹药）。
+        // 是否按「份」计量：原版可计数物品 + 工艺品 + 火箭模块/弹药，其余 1 份 = 1kg。
         internal static bool CountsByPiece(Tag tag)
         {
-            return IsArtifact(tag) || IsDiscretePrefab(tag);
+            return Assets.IsTagCountable(tag) || IsArtifact(tag) || IsDiscretePrefab(tag);
+        }
+
+        // 诊断：可交易物品若仍按 kg 计量但单件质量 > 1kg，说明计量口径可能漏项，逐 ID 报一次。
+        private static readonly HashSet<string> unitAuditWarned = new HashSet<string>(StringComparer.Ordinal);
+
+        internal static void AuditPieceUnit(Tag tag, string id)
+        {
+            if (string.IsNullOrEmpty(id) || CountsByPiece(tag))
+            {
+                return;
+            }
+            float um = UnitMass(tag);
+            if (um <= 1.001f || !unitAuditWarned.Add(id))
+            {
+                return;
+            }
+            MFLog.Warn(LogCat.Trade, "[Space] 计量口径待核：按 kg 结算但单件 " + um.ToString("0.##") + "kg —— " + id);
         }
 
         //
@@ -387,7 +399,8 @@ namespace MoreFood_KFC
                 }
                 return true;
             }
-            if (IsDiscretePrefab(tag))
+            // 按件入库：模块/弹药（1kg/件）与整件物品（头冠 250kg、充能器 5kg 等）都逐件落地，不按 kg 压成一坨
+            if (IsDiscretePrefab(tag) || TakesWholePieces(tag))
             {
                 int count = Mathf.FloorToInt(amount + 0.001f);
                 if (count <= 0)
@@ -1093,6 +1106,10 @@ namespace MoreFood_KFC
             return false;
         }
 
+        // 只挂 Other 标签、但必须按件发的单件物品（1kg/件）：漏了会被当散装按 kg 一次发成一坨
+        private static readonly HashSet<string> PieceOnlyIds =
+            new HashSet<string>(StringComparer.Ordinal) { "FishFood" };
+
         internal static bool IsDiscretePrefab(Tag tag)
         {
             GameObject prefab = Assets.TryGetPrefab(tag);
@@ -1101,8 +1118,12 @@ namespace MoreFood_KFC
                 return false;
             }
             KPrefabID pid = prefab.GetComponent<KPrefabID>();
-            return pid != null
-                && (pid.HasTag(new Tag("ModuleItem")) || pid.HasTag(new Tag("ammo")));
+            if (pid == null)
+            {
+                return false;
+            }
+            return pid.HasTag(new Tag("ModuleItem")) || pid.HasTag(new Tag("ammo"))
+                || PieceOnlyIds.Contains(pid.PrefabTag.Name);
         }
 
         internal static bool IsArtifact(Tag tag)
@@ -1459,9 +1480,10 @@ namespace MoreFood_KFC
             }
             wantKg = TradeNumber.FuelKg(wantKg);
             float room = TradeNumber.FuelKg(Mathf.Max(0f, mi.FuelCapacity - mi.FuelRemaining));
+            string unit = TradeDb.FuelUnit(engine.fuelTag.Name);
             if (room <= 0f)
             {
-                reason = "燃料仓已满（容量 " + Mathf.Round(mi.FuelCapacity) + "kg）";
+                reason = "燃料仓已满（容量 " + Mathf.Round(mi.FuelCapacity) + unit + "）";
                 return false;
             }
             float amount = TradeNumber.FuelKg(Mathf.Min(wantKg, room));
@@ -1469,7 +1491,7 @@ namespace MoreFood_KFC
             cost = TradeNumber.Money(pricePerKg * amount);
             if (TradeRegistry.Currency + 0.0001f < cost)
             {
-                reason = "星币不足：补 " + amount.ToString("0.0") + "kg 需要 " + cost.ToString("0.00");
+                reason = "星币不足：补 " + amount.ToString("0.0") + unit + " 需要 " + cost.ToString("0.00");
                 return false;
             }
             float stored = TradeNumber.FuelKg(StoreFuel(craft, engine.fuelTag, amount));
@@ -1478,11 +1500,11 @@ namespace MoreFood_KFC
                 reason = "燃料没存进燃料仓（燃料仓类型不匹配？）";
                 return false;
             }
-            // 只按真正入库的质量收费（同氧化剂口径），避免装不满时按请求量多扣
+            // 只按真正入库的量收费（同氧化剂口径），避免装不满时按请求量多扣
             cost = TradeNumber.Money(pricePerKg * stored);
             if (TradeRegistry.Currency + 0.0001f < cost)
             {
-                reason = "星币不足：补 " + stored.ToString("0.0") + "kg 需要 " + cost.ToString("0.00");
+                reason = "星币不足：补 " + stored.ToString("0.0") + unit + " 需要 " + cost.ToString("0.00");
                 return false;
             }
             storedKg = stored;
@@ -1491,9 +1513,9 @@ namespace MoreFood_KFC
             {
                 st.currency = TradeNumber.Money(st.currency + cost);   // 与买入同口径：玩家付的星币进本店账上
             }
-            MFLog.Info(LogCat.Trade, "[Space] 补充燃料 " + engine.fuelTag.Name + " " + stored.ToString("0.0") + "kg × "
+            MFLog.Info(LogCat.Trade, "[Space] 补充燃料 " + engine.fuelTag.Name + " " + stored.ToString("0.0") + unit + " × "
                 + pricePerKg.ToString("0.00") + " = -" + cost.ToString("0.00") + " 星币"
-                + "（燃料 " + Mathf.Round(mi.FuelRemaining) + "/" + Mathf.Round(mi.FuelCapacity) + "kg）");
+                + "（燃料 " + Mathf.Round(mi.FuelRemaining) + "/" + Mathf.Round(mi.FuelCapacity) + unit + "）");
             return true;
         }
 
@@ -1744,18 +1766,14 @@ namespace MoreFood_KFC
             return stored;
         }
 
-        // 逐舱加注，返回真正入库的质量（kg）—— 按质量收费，不能按请求量收费
+        // 逐舱加注，返回真正入库的量（质量按 kg，辐射粒子按粒）—— 按入库量收费，不能按请求量收费
         private static float StoreFuel(Clustercraft craft, Tag fuelTag, float amount)
         {
-            GameObject prefab = Assets.TryGetPrefab(fuelTag);
-            if (prefab == null)
-            {
-                MFLog.Warn(LogCat.Trade, "[Space] 找不到燃料 prefab：" + fuelTag.Name);
-                return 0f;
-            }
             CraftModuleInterface mi = craft.ModuleInterface;
             IList<Ref<RocketModuleCluster>> mods = mi.ClusterModules;
             float stored = 0f;
+            GameObject prefab = null;
+            bool prefabChecked = false;
             for (int i = 0; i < mods.Count && amount > 0.0001f; i++)
             {
                 RocketModuleCluster m = mods[i].Get();
@@ -1767,6 +1785,34 @@ namespace MoreFood_KFC
                 if (tank == null || tank.Storage == null)
                 {
                     continue;
+                }
+                // 辐射粒子引擎的燃料仓是 HighEnergyParticleStorage：只有 Store(float) 粒子数，模块上没有 Storage 组件
+                HighEnergyParticleStorage hep = tank.Storage as HighEnergyParticleStorage;
+                if (hep != null)
+                {
+                    float hepRoom = hep.RemainingCapacity();
+                    if (hepRoom <= 0.0001f)
+                    {
+                        continue;
+                    }
+                    float got = hep.Store(Mathf.Min(hepRoom, amount));
+                    if (got <= 0.0001f)
+                    {
+                        continue;
+                    }
+                    amount -= got;
+                    stored += got;
+                    continue;
+                }
+                if (!prefabChecked)
+                {
+                    prefabChecked = true;   // 非粒子燃料才需要 prefab，找不到就没法建实体
+                    prefab = Assets.TryGetPrefab(fuelTag);
+                    if (prefab == null)
+                    {
+                        MFLog.Warn(LogCat.Trade, "[Space] 找不到燃料 prefab：" + fuelTag.Name);
+                        return stored;
+                    }
                 }
                 Storage concrete = m.GetComponent<Storage>();
                 if (concrete == null)

@@ -22,6 +22,7 @@ namespace MoreFood_KFC
         internal List<Storage> oxStorages;   // 打开窗口时抓一次，拖动滑条只读 MassStored
         internal float price;
         internal float capacity;
+        internal string unit = "千克";   // 辐射粒子引擎的燃料仓按粒计，面板与结算文案共用
         internal TextMeshProUGUI wallet;
         internal TextMeshProUGUI walletSideText;
         internal TextMeshProUGUI unitText;
@@ -123,11 +124,11 @@ namespace MoreFood_KFC
                 SpaceAchievements.Unlock(SpaceAchievements.FirstTradeId, "第一桶金");
                 string action = oxidizerMode ? "补氧化剂" : "加油";
                 MFLog.Info(LogCat.Trade,"[Space] " + action + "完成：" + fuelName + " " + actual.ToString("0.0")
-                    + " 千克，花费 " + cost.ToString("0.00") + " 星币，余额 "
+                    + " " + unit + "，花费 " + cost.ToString("0.00") + " 星币，余额 "
                     + TradeNumber.Money(TradeRegistry.Currency).ToString("0.00"));
                 ResetTarget();
                 ShowDialog(oxidizerMode ? "补充完成" : "加油完成",
-                    (oxidizerMode ? "已补入 " : "已加注 ") + actual.ToString("0.0") + " 千克 "
+                    (oxidizerMode ? "已补入 " : "已加注 ") + actual.ToString("0.0") + " " + unit + " "
                     + fuelName + "，花费 " + cost.ToString("0.00") + " 星币", false);
             }
             catch (Exception e)
@@ -221,7 +222,7 @@ namespace MoreFood_KFC
             Compute(out cur, out target, out add, out cost, out keep);
             if (unitText != null)
             {
-                unitText.text = TradeNumber.Money(price).ToString("0.00") + " /千克";
+                unitText.text = TradeNumber.Money(price).ToString("0.00") + " /" + unit;
             }
             if (targetPct < cur)
             {
@@ -252,7 +253,7 @@ namespace MoreFood_KFC
             }
             if (addText != null)
             {
-                addText.text = add.ToString("0.0") + " 千克";
+                addText.text = add.ToString("0.0") + " " + unit;
             }
             if (costText != null)
             {

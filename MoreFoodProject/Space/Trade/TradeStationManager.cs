@@ -21,6 +21,38 @@ namespace MoreFood_KFC
 
         private static readonly Dictionary<string, SpaceStation> Live = new Dictionary<string, SpaceStation>();
 
+        // 读档清表：跨档静态表必须重建（Unity 会复用 InstanceID，见 星图.md P-16）
+        internal static void ResetForLoad()
+        {
+            Plan.Clear();
+            Live.Clear();
+        }
+
+        // 给别家系统（打捞点/任务点）的落点判据：本会话刚生成的站点这一帧还没进 cellContents
+        internal static bool Occupies(AxialI cell)
+        {
+            if (cell.Q == int.MinValue)
+            {
+                return false;
+            }
+            for (int i = 0; i < Plan.Count; i++)
+            {
+                if (Plan[i].cell == cell)
+                {
+                    return true;
+                }
+            }
+            foreach (KeyValuePair<string, SpaceStation> kv in Live)
+            {
+                SpaceStation st = kv.Value;
+                if (st != null && st.Location == cell)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         private static void PruneLive()
         {
             List<string> dead = null;
@@ -53,9 +85,25 @@ namespace MoreFood_KFC
             }
             TradeRegistry.Init();
 
-            int orbitIdx = 0;
-            int subIdx = 0;
+            // 读档时先把已有站点摸一遍：能原地续用的一律不动（这是"每次读档站点搬家"的唯一解法）
+            Dictionary<string, List<SpaceStation>> existing = Snapshot(grid);
+            HashSet<AxialI> occupied = new HashSet<AxialI>();
+            foreach (KeyValuePair<string, List<SpaceStation>> kv in existing)
+            {
+                for (int i = 0; i < kv.Value.Count; i++)
+                {
+                    occupied.Add(kv.Value[i].Location);
+                }
+            }
+
+            HashSet<AxialI> assigned = new HashSet<AxialI>();
+            bool[] slotTaken = new bool[zones.stationSlots.Count];
+            List<PlannedStation> subs = new List<PlannedStation>();
+            int mainCount = 0;
+            int subCount = 0;
             int dangerUsed = 0;
+            int kept = 0;
+
             for (int i = 0; i < TradeDb.Stations.Count; i++)
             {
                 StationDef def = TradeDb.Stations[i];
@@ -63,6 +111,7 @@ namespace MoreFood_KFC
                 p.id = def.id;
                 p.name = string.IsNullOrEmpty(def.name) ? def.id : def.name;
                 p.kind = string.IsNullOrEmpty(def.kind) ? "main" : def.kind;
+                SpaceStation have = FirstOf(existing, p.id);
 
                 if (p.kind == "blackmarket")
                 {
@@ -70,13 +119,23 @@ namespace MoreFood_KFC
                     {
                         continue;
                     }
-                    AxialI cell = PickDangerCell(zones);
-                    if (cell.Q == int.MinValue)
+                    if (have != null && zones.IsDanger(have.Location) && !assigned.Contains(have.Location))
                     {
-                        Debug.LogWarning("[Space] 危险区里找不到空位，黑市 " + def.id + " 暂缓");
-                        continue;
+                        p.cell = have.Location;
+                        assigned.Add(p.cell);
+                        kept++;
                     }
-                    p.cell = cell;
+                    else
+                    {
+                        AxialI cell = PickDangerCell(zones, occupied, assigned);
+                        if (cell.Q == int.MinValue)
+                        {
+                            Debug.LogWarning("[Space] 危险区里找不到空位，黑市 " + def.id + " 暂缓");
+                            continue;
+                        }
+                        p.cell = cell;
+                        assigned.Add(cell);
+                    }
                     dangerUsed++;
                     Plan.Add(p);
                     continue;
@@ -84,52 +143,139 @@ namespace MoreFood_KFC
 
                 if (p.kind == "sub")
                 {
-                    if (subIdx >= TradeDb.Config.max_stations_sub)
+                    if (subCount >= TradeDb.Config.max_stations_sub)
                     {
                         continue;
                     }
+                    subs.Add(p);
                     Plan.Add(p);
-                    subIdx++;
-                    continue;
-                }
-
-                if (orbitIdx >= zones.stationSlots.Count || orbitIdx >= TradeDb.Config.max_stations_main)
-                {
-                    continue;
-                }
-                p.cell = zones.stationSlots[orbitIdx].orbit;
-                Plan.Add(p);
-                orbitIdx++;
-            }
-
-            List<PlannedStation> subs = new List<PlannedStation>();
-            for (int i = 0; i < Plan.Count; i++)
-            {
-                if (Plan[i].kind == "sub")
-                {
-                    subs.Add(Plan[i]);
-                }
-            }
-            AssignSubCells(zones, grid, subs);
-
-            int mainCount = 0;
-            int subCount = 0;
-            for (int i = 0; i < Plan.Count; i++)
-            {
-                if (Plan[i].kind == "sub")
-                {
                     subCount++;
+                    continue;
                 }
-                else
+
+                if (mainCount >= TradeDb.Config.max_stations_main || zones.stationSlots.Count == 0)
                 {
-                    mainCount++;
+                    continue;
+                }
+                int slot = have != null ? SlotOf(zones, have.Location) : -1;
+                bool adopt = slot >= 0 && !slotTaken[slot];
+                if (!adopt)
+                {
+                    slot = NextFreeSlot(slotTaken);
+                }
+                if (slot < 0)
+                {
+                    continue;
+                }
+                slotTaken[slot] = true;
+                if (adopt)
+                {
+                    kept++;
+                }
+                p.cell = zones.stationSlots[slot].orbit;
+                assigned.Add(p.cell);
+                Plan.Add(p);
+                mainCount++;
+            }
+
+            kept += AssignSubCells(zones, subs, existing, occupied, assigned);
+
+            int subPlaced = 0;
+            for (int i = 0; i < subs.Count; i++)
+            {
+                if (subs[i].sub)
+                {
+                    subPlaced++;
                 }
             }
             MFLog.Info(LogCat.Trade,"[Space] 站点规划：主图 " + mainCount + " 座（含危险区黑市 " + dangerUsed
-                + "）+ 子图 " + subCount + " 座 = " + Plan.Count + " 座");
+                + "）+ 子图 " + subPlaced + " 座 = " + (mainCount + subPlaced) + " 座；沿用已有落点 "
+                + kept + " 座");
         }
 
-        private static AxialI PickDangerCell(SpaceZones zones)
+        // 同 id 只认一个：优先给"已经在规划格上"的那个，避免同 id 双实例来回跳
+        private static SpaceStation FirstOf(Dictionary<string, List<SpaceStation>> groups, string id)
+        {
+            List<SpaceStation> list;
+            if (groups.TryGetValue(id, out list) && list.Count > 0)
+            {
+                return list[0];
+            }
+            return null;
+        }
+
+        // 星图快照：只取一次（站点数量级个位数，且只在读档/开星图时跑）
+        private static Dictionary<string, List<SpaceStation>> Snapshot(ClusterGrid grid)
+        {
+            Dictionary<string, List<SpaceStation>> groups = new Dictionary<string, List<SpaceStation>>();
+            PruneLive();
+            foreach (KeyValuePair<string, SpaceStation> kv in Live)
+            {
+                AddStation(groups, kv.Key, kv.Value);
+            }
+            foreach (KeyValuePair<AxialI, List<ClusterGridEntity>> kv in grid.cellContents)
+            {
+                List<ClusterGridEntity> list = kv.Value;
+                if (list == null)
+                {
+                    continue;
+                }
+                for (int i = 0; i < list.Count; i++)
+                {
+                    SpaceStation st = list[i] as SpaceStation;
+                    if (st != null)
+                    {
+                        AddStation(groups, StationKey(st), st);
+                    }
+                }
+            }
+            return groups;
+        }
+
+        private static void AddStation(Dictionary<string, List<SpaceStation>> groups, string id, SpaceStation st)
+        {
+            List<SpaceStation> list;
+            if (!groups.TryGetValue(id, out list))
+            {
+                list = new List<SpaceStation>();
+                groups[id] = list;
+            }
+            if (!list.Contains(st))
+            {
+                list.Add(st);
+            }
+        }
+
+        private static string StationKey(SpaceStation st)
+        {
+            return string.IsNullOrEmpty(st.stationId) ? "legacy@" + SpaceCfg.Pos(st.Location) : st.stationId;
+        }
+
+        private static int SlotOf(SpaceZones zones, AxialI cell)
+        {
+            for (int i = 0; i < zones.stationSlots.Count; i++)
+            {
+                if (zones.stationSlots[i].orbit == cell)
+                {
+                    return i;
+                }
+            }
+            return -1;
+        }
+
+        private static int NextFreeSlot(bool[] taken)
+        {
+            for (int i = 0; i < taken.Length; i++)
+            {
+                if (!taken[i])
+                {
+                    return i;
+                }
+            }
+            return -1;
+        }
+
+        private static AxialI PickDangerCell(SpaceZones zones, HashSet<AxialI> occupied, HashSet<AxialI> assigned)
         {
             if (zones.dangerCells.Count == 0)
             {
@@ -139,46 +285,76 @@ namespace MoreFood_KFC
             for (int i = 0; i < zones.dangerCells.Count; i++)
             {
                 AxialI c = zones.dangerCells[(start + i) % zones.dangerCells.Count];
-                if (!OccupiedByOurs(c))
+                if (assigned.Contains(c) || occupied.Contains(c) || BlockedForSpawn(c))
                 {
-                    return c;
+                    continue;
                 }
+                return c;
             }
             return SpaceCfg.Mk(int.MinValue, int.MinValue);
         }
 
-        private static void AssignSubCells(SpaceZones zones, ClusterGrid grid, List<PlannedStation> subs)
+        // 第一轮沿用旧落点（旧格还在子图里就绝不搬家），第二轮才给新站找空位
+        private static int AssignSubCells(SpaceZones zones, List<PlannedStation> subs,
+            Dictionary<string, List<SpaceStation>> existing, HashSet<AxialI> occupied, HashSet<AxialI> assigned)
         {
             if (subs.Count == 0)
             {
-                return;
+                return 0;
             }
             HashSet<AxialI> taken = new HashSet<AxialI>();
+            int kept = 0;
             for (int i = 0; i < subs.Count; i++)
             {
-                AxialI cell = PickSubCell(zones, taken, SubMinSpacing, subs[i].id);
+                SpaceStation have = FirstOf(existing, subs[i].id);
+                if (have == null)
+                {
+                    continue;
+                }
+                AxialI c = have.Location;
+                if (!zones.IsSub(c) || c == zones.subRiftCell || assigned.Contains(c))
+                {
+                    continue;
+                }
+                subs[i].cell = c;
+                subs[i].sub = true;
+                taken.Add(c);
+                assigned.Add(c);
+                kept++;
+            }
+            for (int i = 0; i < subs.Count; i++)
+            {
+                PlannedStation p = subs[i];
+                if (p.sub)
+                {
+                    continue;
+                }
+                AxialI cell = PickSubCell(zones, taken, occupied, SubMinSpacing, p.id);
                 if (cell.Q == int.MinValue)
                 {
-                    cell = PickSubCell(zones, taken, 2, subs[i].id);
+                    cell = PickSubCell(zones, taken, occupied, 2, p.id);
                 }
                 if (cell.Q == int.MinValue)
                 {
-                    Debug.LogWarning("[Space] 子图里放不下更多站点，" + subs[i].id + " 暂缓");
+                    Debug.LogWarning("[Space] 子图里放不下更多站点，" + p.id + " 暂缓");
                     continue;
                 }
                 taken.Add(cell);
-                subs[i].cell = cell;
-                subs[i].sub = true;
+                assigned.Add(cell);
+                p.cell = cell;
+                p.sub = true;
             }
+            return kept;
         }
 
-        private static AxialI PickSubCell(SpaceZones zones, HashSet<AxialI> taken, int minSpacing, string seed)
+        private static AxialI PickSubCell(SpaceZones zones, HashSet<AxialI> taken, HashSet<AxialI> occupied,
+            int minSpacing, string seed)
         {
             List<AxialI> free = new List<AxialI>();
             for (int i = 0; i < zones.subCells.Count; i++)
             {
                 AxialI c = zones.subCells[i];
-                if (OccupiedByOurs(c) || c == zones.subRiftCell)
+                if (c == zones.subRiftCell || taken.Contains(c) || occupied.Contains(c) || BlockedForSpawn(c))
                 {
                     continue;
                 }
@@ -203,6 +379,36 @@ namespace MoreFood_KFC
             return free[StableStringHash(seed) % free.Count];
         }
 
+        // 这一格还能不能放新站：只有站点/裂口/任务点可叠，星图格库存板是"格子标记"不算实体
+        // （旧档站点被搬到别处后原格会留下库存板，把它当占用会让整格永久报废，选址跟着漂）
+        private static bool BlockedForSpawn(AxialI cell)
+        {
+            ClusterGrid grid = ClusterGrid.Instance;
+            if (grid == null || !grid.IsValidCell(cell))
+            {
+                return true;
+            }
+            List<ClusterGridEntity> list;
+            if (!grid.cellContents.TryGetValue(cell, out list) || list == null)
+            {
+                return false;
+            }
+            for (int i = 0; i < list.Count; i++)
+            {
+                ClusterGridEntity e = list[i];
+                if (e is SpaceRift || e is SpaceStation || e is SpaceQuestSite)
+                {
+                    continue;
+                }
+                if (e is StarmapHexCellInventoryVisuals)
+                {
+                    continue;
+                }
+                return true;
+            }
+            return false;
+        }
+
         private static int StableStringHash(string s)
         {
             if (string.IsNullOrEmpty(s))
@@ -220,24 +426,6 @@ namespace MoreFood_KFC
             }
         }
 
-        private static bool OccupiedByOurs(AxialI cell)
-        {
-            ClusterGrid grid = ClusterGrid.Instance;
-            List<ClusterGridEntity> list;
-            if (grid == null || !grid.cellContents.TryGetValue(cell, out list) || list == null)
-            {
-                return false;
-            }
-            for (int i = 0; i < list.Count; i++)
-            {
-                if (!(list[i] is SpaceRift) && !(list[i] is SpaceStation) && !(list[i] is SpaceQuestSite))
-                {
-                    return true;
-                }
-            }
-            return false;
-        }
-
         internal static void Reconcile(ClusterGrid grid, SpaceZones zones, GameObject prefab, List<SpaceStation> live)
         {
             BuildPlan(grid, zones);
@@ -246,58 +434,20 @@ namespace MoreFood_KFC
                 return;
             }
 
-            int adoptedLegacy = 0;
-            Dictionary<string, SpaceStation> existing = new Dictionary<string, SpaceStation>();
-            PruneLive();
-            foreach (KeyValuePair<string, SpaceStation> kv in Live)
+            Dictionary<string, List<SpaceStation>> groups = Snapshot(grid);
+            int dropped = DropDuplicates(groups, Plan);
+            HashSet<AxialI> taken = new HashSet<AxialI>();
+            foreach (KeyValuePair<string, List<SpaceStation>> kv in groups)
             {
-                if (kv.Value != null)
-                {
-                    existing[kv.Key] = kv.Value;
-                }
-            }
-            List<SpaceStation> all = new List<SpaceStation>();
-            foreach (KeyValuePair<AxialI, List<ClusterGridEntity>> kv in grid.cellContents)
-            {
-                if (kv.Value == null)
-                {
-                    continue;
-                }
                 for (int i = 0; i < kv.Value.Count; i++)
                 {
-                    SpaceStation st = kv.Value[i] as SpaceStation;
-                    if (st != null)
-                    {
-                        all.Add(st);
-                    }
+                    taken.Add(kv.Value[i].Location);
                 }
             }
 
-            for (int i = 0; i < all.Count; i++)
-            {
-                SpaceStation st = all[i];
-                string id = st.stationId;
-                if (string.IsNullOrEmpty(id))
-                {
-                    id = "legacy@" + SpaceCfg.Pos(st.Location);
-                    existing[id] = st;
-                    continue;
-                }
-                if (existing.ContainsKey(id))
-                {
-                    MFLog.Info(LogCat.Trade,"[Space] 发现同 id 站点（保留，不删除） " + id + " @" + SpaceCfg.Pos(st.Location));
-                    continue;
-                }
-                existing[id] = st;
-            }
-            foreach (KeyValuePair<string, SpaceStation> kv in Live)
-            {
-                if (kv.Value != null && !existing.ContainsKey(kv.Key))
-                {
-                    existing[kv.Key] = kv.Value;
-                }
-            }
-
+            int moved = 0;
+            int spawned = 0;
+            int keptNow = 0;
             HashSet<string> wanted = new HashSet<string>();
             for (int i = 0; i < Plan.Count; i++)
             {
@@ -307,37 +457,33 @@ namespace MoreFood_KFC
                     continue;
                 }
                 wanted.Add(p.id);
-                SpaceStation have;
-                if (existing.TryGetValue(p.id, out have) && have != null)
+                SpaceStation have = FirstOf(groups, p.id);
+                if (have != null)
                 {
-                    if (have.Location != p.cell)
+                    Live[p.id] = have;
+                    if (have.Location == p.cell)
                     {
-                        AxialI wrong = have.Location;
-                        have.Location = p.cell;
-                        Debug.LogWarning("[Space] 站点 " + p.id + " 位置自愈 " + SpaceCfg.Pos(wrong)
-                            + " → " + SpaceCfg.Pos(p.cell));
+                        keptNow++;
+                        continue;
                     }
+                    if (taken.Contains(p.cell))
+                    {
+                        keptNow++;
+                        MFLog.Warn(LogCat.Trade, "[Space] 站点 " + p.id + " 的规划格 " + SpaceCfg.Pos(p.cell)
+                            + " 已被别的站点占用，保持原位 " + SpaceCfg.Pos(have.Location));
+                        continue;
+                    }
+                    AxialI wrong = have.Location;
+                    taken.Remove(wrong);
+                    have.Location = p.cell;
+                    taken.Add(p.cell);
+                    moved++;
+                    MFLog.Warn(LogCat.Trade, "[Space] 站点 " + p.id + " 换位 " + SpaceCfg.Pos(wrong)
+                        + " → " + SpaceCfg.Pos(p.cell) + "（旧格=" + RegionOf(zones, wrong)
+                        + "，该站应落" + KindLabel(p) + "）");
                     continue;
                 }
-                SpaceStation liveHave;
-                if (Live.TryGetValue(p.id, out liveHave) && liveHave != null)
-                {
-                    continue;
-                }
-                SpaceStation legacy = FindLegacyAt(all, p.cell);
-                if (legacy != null)
-                {
-                    legacy.stationId = p.id;
-                    legacy.displayName = p.name;
-                    legacy.kind = p.kind;
-                    legacy.subMap = p.sub;
-                    legacy.ApplyIdentity();
-                    Live[p.id] = legacy;
-                    MFLog.Info(LogCat.Trade,"[Space] 收养旧档站点 " + p.id + "（" + p.name + "）@" + SpaceCfg.Pos(p.cell)
-                        + "（旧档站位与规划一致，不再删了重建）");
-                    continue;
-                }
-                if (HasStationEntityAt(grid, p.cell) || HasLiveAt(live, p.cell))
+                if (taken.Contains(p.cell))
                 {
                     continue;
                 }
@@ -346,87 +492,157 @@ namespace MoreFood_KFC
                 {
                     continue;
                 }
-                SpaceStation spawned = go.GetComponent<SpaceStation>();
-                if (spawned != null)
-                {
-                    live.Add(spawned);
-                    Live[p.id] = spawned;
-                }
-            }
-
-            for (int i = 0; i < all.Count; i++)
-            {
-                SpaceStation st = all[i];
-                if (st == null)
+                SpaceStation spawnedStation = go.GetComponent<SpaceStation>();
+                if (spawnedStation == null)
                 {
                     continue;
                 }
-                string id = st.stationId;
-                if (string.IsNullOrEmpty(id))
+                if (!live.Contains(spawnedStation))
                 {
-                    st.stationId = "legacy_" + (++adoptedLegacy);
-                    if (string.IsNullOrEmpty(st.displayName))
+                    live.Add(spawnedStation);
+                }
+                Live[p.id] = spawnedStation;
+                taken.Add(p.cell);
+                spawned++;
+            }
+
+            int legacy = 0;
+            foreach (KeyValuePair<string, List<SpaceStation>> kv in groups)
+            {
+                for (int i = 0; i < kv.Value.Count; i++)
+                {
+                    SpaceStation st = kv.Value[i];
+                    if (st == null)
                     {
-                        st.displayName = "贸易站·旧档";
+                        continue;
                     }
-                    st.ApplyIdentity();
-                    Live[st.stationId] = st;
-                    Debug.LogWarning("[Space] 旧档遗留站点已保留并编号 " + st.stationId
-                        + " @" + SpaceCfg.Pos(st.Location));
-                }
-                else if (!wanted.Contains(id))
-                {
-                    MFLog.Info(LogCat.Trade,"[Space] 站点 " + id + " 不在当前规划里，保留 @" + SpaceCfg.Pos(st.Location));
-                }
-            }
-        }
-
-        private static SpaceStation FindLegacyAt(List<SpaceStation> all, AxialI cell)
-        {
-            for (int i = 0; i < all.Count; i++)
-            {
-                SpaceStation st = all[i];
-                if (st != null && string.IsNullOrEmpty(st.stationId) && st.Location == cell)
-                {
-                    return st;
+                    if (string.IsNullOrEmpty(st.stationId))
+                    {
+                        st.stationId = "legacy_" + (++legacy);
+                        if (string.IsNullOrEmpty(st.displayName))
+                        {
+                            st.displayName = "贸易站·旧档";
+                        }
+                        st.ApplyIdentity();
+                        Live[st.stationId] = st;
+                        Debug.LogWarning("[Space] 旧档遗留站点已保留并编号 " + st.stationId
+                            + " @" + SpaceCfg.Pos(st.Location));
+                    }
+                    else if (!wanted.Contains(st.stationId))
+                    {
+                        MFLog.Info(LogCat.Trade,"[Space] 站点 " + st.stationId + " 不在当前规划里，保留 @" + SpaceCfg.Pos(st.Location));
+                    }
                 }
             }
-            return null;
+
+            LogCells();
+            MFLog.Info(LogCat.Trade, "[Space] 站点核对：沿用 " + keptNow + " 座 / 换位 "
+                + moved + " 座 / 新放 " + spawned + " 座 / 同 id 清重 " + dropped + " 座");
         }
 
-        private static bool HasLiveAt(List<SpaceStation> live, AxialI cell)
+        // 同 id 多实例只可能是旧档残留（会在两个落点之间反复"自愈"）：留规划格上的那个，其余销毁
+        private static int DropDuplicates(Dictionary<string, List<SpaceStation>> groups, List<PlannedStation> plan)
         {
-            for (int i = live.Count - 1; i >= 0; i--)
+            int dropped = 0;
+            foreach (KeyValuePair<string, List<SpaceStation>> kv in groups)
             {
-                if (live[i] == null)
+                List<SpaceStation> list = kv.Value;
+                if (list.Count <= 1)
                 {
-                    live.RemoveAt(i);
                     continue;
                 }
-                if (live[i].Location == cell)
+                AxialI want = AxialI.ZERO;
+                bool hasWant = false;
+                for (int i = 0; i < plan.Count; i++)
                 {
-                    return true;
+                    if (plan[i].id == kv.Key && plan[i].cell.Q != int.MinValue)
+                    {
+                        want = plan[i].cell;
+                        hasWant = true;
+                        break;
+                    }
+                }
+                SpaceStation keep = null;
+                bool hasShip = false;
+                for (int i = 0; i < list.Count; i++)
+                {
+                    SpaceStation st = list[i];
+                    if (st == null)
+                    {
+                        continue;
+                    }
+                    if (st.isShip)
+                    {
+                        hasShip = true;
+                        continue;
+                    }
+                    if (keep == null || (hasWant && st.Location == want))
+                    {
+                        keep = st;
+                    }
+                }
+                if (keep == null || hasShip)
+                {
+                    MFLog.Warn(LogCat.Trade, "[Space] 同 id 站点 " + kv.Key + " 有 " + list.Count
+                        + " 个实例（含飞船/全部失效），不自动清理，请留意");
+                    continue;
+                }
+                for (int i = list.Count - 1; i >= 0; i--)
+                {
+                    SpaceStation st = list[i];
+                    if (st == null || st == keep)
+                    {
+                        continue;
+                    }
+                    MFLog.Warn(LogCat.Trade, "[Space] 同 id 站点 " + kv.Key + " 多出一个 @" + SpaceCfg.Pos(st.Location)
+                        + "，已销毁（保留 @" + SpaceCfg.Pos(keep.Location) + "）");
+                    Util.KDestroyGameObject(st.gameObject);
+                    list.RemoveAt(i);
+                    dropped++;
                 }
             }
-            return false;
+            return dropped;
         }
 
-        private static bool HasStationEntityAt(ClusterGrid grid, AxialI cell)
+        private static string RegionOf(SpaceZones zones, AxialI cell)
         {
-            List<ClusterGridEntity> list;
-            if (!grid.cellContents.TryGetValue(cell, out list) || list == null)
+            if (zones.IsDanger(cell))
             {
-                return false;
+                return "危险区";
             }
-            for (int i = 0; i < list.Count; i++)
+            if (zones.IsSub(cell))
             {
-                SpaceStation s = list[i] as SpaceStation;
-                if (s != null)
+                return "子图";
+            }
+            if (SpaceCfg.Ring(cell) <= zones.mainMaxRing)
+            {
+                return "主图";
+            }
+            return "星外空白";
+        }
+
+        private static string KindLabel(PlannedStation p)
+        {
+            if (p.sub)
+            {
+                return "子图";
+            }
+            return p.kind == "blackmarket" ? "危险区" : "行星轨道";
+        }
+
+        // 落点一览：只在读档/补内容时打一次，用来核对"这次读档有没有搬家"
+        private static void LogCells()
+        {
+            string s = "";
+            for (int i = 0; i < Plan.Count; i++)
+            {
+                if (Plan[i].cell.Q == int.MinValue)
                 {
-                    return true;
+                    continue;
                 }
+                s += (s.Length > 0 ? " | " : "") + Plan[i].id + "@" + SpaceCfg.Pos(Plan[i].cell);
             }
-            return false;
+            MFLog.Info(LogCat.Trade, "[Space] 站点落点：" + s);
         }
 
         private static GameObject SpawnStation(GameObject prefab, PlannedStation p)

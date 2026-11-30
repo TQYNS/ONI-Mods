@@ -183,6 +183,34 @@ namespace MoreFood_KFC
                 new DropEntry("FishBone", 0.6f));  // ==[ERR:0]==
 // ==[ITEM:PacuTropicalBaby:DROP]END==
 
+// ==[ITEM:ParrotFish:DROP]BEGIN==
+            // ════ ParrotFish 的掉落（1 项，动物产物管理生成）════
+            // ==[GROUP:family=ParrotFish]==
+            new CreatureDropFactory("ParrotFish",
+                new DropEntry("FishBone", 0.6f));  // ==[ERR:0]==
+// ==[ITEM:ParrotFish:DROP]END==
+
+// ==[ITEM:ParrotFishBaby:DROP]BEGIN==
+            // ════ ParrotFishBaby 的掉落（1 项，动物产物管理生成）════
+            // ==[GROUP:family=ParrotFish]==
+            new CreatureDropFactory("ParrotFishBaby",
+                new DropEntry("FishBone", 0.6f));  // ==[ERR:0]==
+// ==[ITEM:ParrotFishBaby:DROP]END==
+
+// ==[ITEM:PufferFish:DROP]BEGIN==
+            // ════ PufferFish 的掉落（1 项，动物产物管理生成）════
+            // ==[GROUP:family=PufferFish]==
+            new CreatureDropFactory("PufferFish",
+                new DropEntry("FishBone", 0.6f));  // ==[ERR:0]==
+// ==[ITEM:PufferFish:DROP]END==
+
+// ==[ITEM:PufferFishBaby:DROP]BEGIN==
+            // ════ PufferFishBaby 的掉落（1 项，动物产物管理生成）════
+            // ==[GROUP:family=PufferFish]==
+            new CreatureDropFactory("PufferFishBaby",
+                new DropEntry("FishBone", 0.6f));  // ==[ERR:0]==
+// ==[ITEM:PufferFishBaby:DROP]END==
+
 // ==[ITEM:PrehistoricPacu:DROP]BEGIN==
             // ════ PrehistoricPacu 的掉落（1 项，动物产物管理生成）════
             // ==[GROUP:family=PrehistoricPacu]==

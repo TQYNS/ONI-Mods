@@ -21,6 +21,7 @@ namespace MoreFood_KFC
             fakeRiftPrefab = null;
             stationPrefab = null;
             contentBuilt = false;   // 问题9：读档后允许重建一次
+            TradeStationManager.ResetForLoad();   // 站点静态表跟着读档清空，避免跨档串味
         }
 
         internal static void LogConfig()

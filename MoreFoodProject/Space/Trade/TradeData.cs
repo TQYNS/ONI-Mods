@@ -1177,6 +1177,12 @@ namespace MoreFood_KFC
             return fd != null && fd.price_per_kg > 0f ? TradeNumber.Money(fd.price_per_kg) : 1f;
         }
 
+        // 燃料计量单位：辐射粒子按粒计（燃料仓存的是粒子数），其余按千克
+        internal static string FuelUnit(string tag)
+        {
+            return tag == "HighEnergyParticle" ? "粒子" : "千克";
+        }
+
         internal static string FuelDisplayName(string tag)
         {
             FuelEntryDef fd = FindFuelByTag(tag);

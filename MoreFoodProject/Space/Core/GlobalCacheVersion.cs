@@ -5,7 +5,7 @@ namespace MoreFood_KFC
     internal static class GlobalCacheVersion
     {
         internal const int VERSION = 1;
-        internal const int TRADE_VERSION = 5;   // 修 items.yaml 语法错导致逐 ID 价全失效（整份回落 Tag 价）⇒ 货架缓存作废重算
+        internal const int TRADE_VERSION = 6;   // 6：站点池/entries/模块上限改版，旧货架作废重掷；5：修 items.yaml 语法错导致逐 ID 价全失效
         internal const int EVENT_VERSION = 1;
         internal const int STARMAP_VERSION = 1;
         internal const int COMBAT_VERSION = 1;

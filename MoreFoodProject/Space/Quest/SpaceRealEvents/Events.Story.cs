@@ -135,18 +135,11 @@ namespace MoreFood_KFC
                 }
                 List<string> candidates = new List<string>();
                 Database.Skills skills = Db.Get().Skills;
+                Tag model = ModelOf(dupe);
                 for (int i = 0; i < skills.Count; i++)
                 {
                     Database.Skill s = skills[i];
-                    if (s == null || string.IsNullOrEmpty(s.Id))
-                    {
-                        continue;
-                    }
-                    if (resume.HasMasteredSkill(s.Id))
-                    {
-                        continue;
-                    }
-                    if (!resume.IsAbleToLearnSkill(s.Id))
+                    if (!SkillPickable(s, resume, model))
                     {
                         continue;
                     }

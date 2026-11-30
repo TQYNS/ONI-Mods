@@ -444,24 +444,6 @@ namespace MoreFood_KFC
         }
 
         // 有真实实体的格子不能隐藏视觉器：原版 FloatyAsteroidAnimation 取不到动画控制器会每帧 NRE
-        private static bool CellHasEntity(AxialI cell)
-        {
-            try
-            {
-                ClusterGrid grid = ClusterGrid.Instance;
-                List<ClusterGridEntity> list;
-                if (grid != null && grid.cellContents.TryGetValue(cell, out list) && list != null && list.Count > 0)
-                {
-                    return true;
-                }
-            }
-            catch (Exception)
-            {
-                // expected: 格子内容探测失败按无实体处理
-            }
-            return false;
-        }
-
         private static bool ApplyZones(ClusterMapScreen screen)
         {
             Dictionary<AxialI, ClusterMapVisualizer> cells = GetCellVis(screen);
@@ -492,7 +474,7 @@ namespace MoreFood_KFC
                 }
 
                 AxialI cell = kv.Key;
-                if (zones.IsVoid(cell) && !SpaceTearCell.Hosts(cell) && !CellHasEntity(cell))
+                if (zones.IsBlank(cell))
                 {
                     vis.gameObject.SetActive(false);
                     hidden++;

@@ -525,6 +525,7 @@ namespace MoreFood_KFC
             // 稀有度（ID 显式 tier 覆盖价格分段）
             string tier = FirstTier(chain);
             v.rarity = string.IsNullOrEmpty(tier) ? TradeValuation.TierOf(v.price) : TradeDb.ParseRarity(tier);
+            RocketInventory.AuditPieceUnit(pid.PrefabTag, id);
 
             return v;
         }

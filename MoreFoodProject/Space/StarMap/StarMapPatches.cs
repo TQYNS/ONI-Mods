@@ -366,6 +366,134 @@ namespace MoreFood_KFC
         }
     }
 
+    // 12. 望远镜只认会绘制出来的格：子图与星外空白都不进候选（含存档里已写死的旧目标），否则只掉数据磁盘、不揭示（星图.md P-37）
+    [HarmonyPatch(typeof(ClusterTelescope.Instance), "CheckHasAnalyzeTarget")]
+    internal static class TelescopeTargetGuardPatch
+    {
+        private static void Postfix(ClusterTelescope.Instance __instance, ref bool __result)
+        {
+            try
+            {
+                if (!__result) return;
+                AxialI cell;
+                if (!TelescopeGuard.TryTarget(__instance, out cell)) return;
+                bool ok;
+                if (!TelescopeGuard.CellState(cell, out ok) || ok) return;
+                AxialI alt;
+                if (TelescopeGuard.TryPick(__instance, out alt))
+                {
+                    TelescopeGuard.SetTarget(__instance, alt);
+                    MFLog.Info(LogCat.Space, "[Space] 望远镜目标 " + SpaceCfg.Pos(cell) + " 不可探测（"
+                        + TelescopeGuard.ReasonOf(cell) + "），改选 " + SpaceCfg.Pos(alt));
+                    return;
+                }
+                __result = false;
+                MFLog.Warn("telescope_bad_target", LogCat.Space, "[Space] 望远镜半径内已无可探测格（子图与星外空白已排除），按全部工作完成处理");
+            }
+            catch (Exception e) { MFLog.HotFail("patch:TelescopeTarget", e); }
+        }
+    }
+
+    // 13. 已经卡在不可探测格上的望远镜：结束这次作业（状态机随后落到全部完成），否则复制人会一直攒点掉磁盘
+    [HarmonyPatch(typeof(ClusterTelescope.ClusterTelescopeWorkable), "OnWorkTick")]
+    internal static class TelescopeWorkGuardPatch
+    {
+        private static bool Prefix(ClusterTelescope.ClusterTelescopeWorkable __instance, ref bool __result)
+        {
+            try
+            {
+                ClusterTelescope.Instance t = TelescopeGuard.TelescopeOf(__instance);
+                AxialI cell;
+                if (!TelescopeGuard.TryTarget(t, out cell)) return true;
+                bool ok;
+                if (!TelescopeGuard.CellState(cell, out ok) || ok) return true;
+                __result = true;
+                MFLog.Warn("telescope_bad_work", LogCat.Space, "[Space] 望远镜目标 " + SpaceCfg.Pos(cell) + " 不可探测（"
+                    + TelescopeGuard.ReasonOf(cell) + "），已停止探测");
+                return false;
+            }
+            catch (Exception e) { MFLog.HotFail("patch:TelescopeWork", e); return true; }
+        }
+    }
+
+    // 望远镜两处补丁共用的判据：目标格、可探测性、按原版顺序改选
+    internal static class TelescopeGuard
+    {
+        private static readonly AccessTools.FieldRef<ClusterTelescope.Instance, bool> HasTargetRef =
+            AccessTools.FieldRefAccess<ClusterTelescope.Instance, bool>("m_hasAnalyzeTarget");
+        private static readonly AccessTools.FieldRef<ClusterTelescope.Instance, AxialI> TargetRef =
+            AccessTools.FieldRefAccess<ClusterTelescope.Instance, AxialI>("m_analyzeTarget");
+        private static readonly AccessTools.FieldRef<ClusterTelescope.ClusterTelescopeWorkable, ClusterTelescope.Instance> TelescopeRef =
+            AccessTools.FieldRefAccess<ClusterTelescope.ClusterTelescopeWorkable, ClusterTelescope.Instance>("m_telescope");
+        private static bool zoneWarned;
+
+        internal static ClusterTelescope.Instance TelescopeOf(ClusterTelescope.ClusterTelescopeWorkable w)
+        {
+            return w != null ? TelescopeRef(w) : null;
+        }
+
+        internal static bool TryTarget(ClusterTelescope.Instance t, out AxialI cell)
+        {
+            cell = AxialI.ZERO;
+            if (t == null || !HasTargetRef(t)) return false;
+            cell = TargetRef(t);
+            return true;
+        }
+
+        internal static void SetTarget(ClusterTelescope.Instance t, AxialI cell)
+        {
+            TargetRef(t) = cell;
+        }
+
+        // 真 = 分区已就绪（ok 给出结论）；假 = 分区还没算出来，不拦也不改选
+        internal static bool CellState(AxialI cell, out bool ok)
+        {
+            ok = false;
+            SpaceZones z = StarMapVisuals.Zones;
+            if (z == null || !z.valid)
+            {
+                if (!zoneWarned)
+                {
+                    zoneWarned = true;
+                    MFLog.Warn(LogCat.Space, "[Space] 望远镜补丁：星图分区未就绪，暂不拦截");
+                }
+                return false;
+            }
+            ok = !z.IsSub(cell) && !z.IsBlank(cell);
+            return true;
+        }
+
+        internal static string ReasonOf(AxialI cell)
+        {
+            SpaceZones z = StarMapVisuals.Zones;
+            return z != null && z.valid && z.IsSub(cell) ? "子图" : "星外空白";
+        }
+
+        // 按原版选点顺序（0→radius 环、每环原序）找回第一个可探测的未揭示格
+        internal static bool TryPick(ClusterTelescope.Instance t, out AxialI cell)
+        {
+            cell = AxialI.ZERO;
+            ClusterFogOfWarManager.Instance fow = SaveGame.Instance.GetSMI<ClusterFogOfWarManager.Instance>();
+            if (fow == null) return false;
+            int radius = t.def != null ? t.def.analyzeClusterRadius : 3;
+            AxialI center = ClusterUtil.GetMyWorldLocation(t);
+            for (int i = 0; i <= radius; i++)
+            {
+                List<AxialI> ring = AxialUtil.GetRing(center, i);
+                for (int k = 0; k < ring.Count; k++)
+                {
+                    AxialI c = ring[k];
+                    if (!ClusterGrid.Instance.IsValidCell(c) || fow.IsLocationRevealed(c)) continue;
+                    bool ok;
+                    if (!CellState(c, out ok) || !ok) continue;
+                    cell = c;
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
     // 9. 星图漂浮动画兜底：世界小行星视觉取不到动画控制器时，原版会每帧 NRE
     [HarmonyPatch(typeof(ClusterMapScreen), "FloatyAsteroidAnimation")]
     internal static class ClusterMapFloatyGuardPatch

@@ -114,6 +114,7 @@ namespace MoreFood_KFC
             {
                 st.price = TradeNumber.Money(TradeDb.FuelPricePerKg(fuelTag));
                 st.capacity = TradeNumber.FuelKg(mi.FuelCapacity);
+                st.unit = TradeDb.FuelUnit(fuelTag);
             }
             TradeUi.Text("title", window.transform, 26f, 12f, 360f, 36f,
                 station.StationName + (oxidizerMode ? "  ·  补充氧化剂" : "  ·  加油"), 21f, TradeUi.TextMain, false);
@@ -154,7 +155,7 @@ namespace MoreFood_KFC
             st.Init();
             MFLog.Info(LogCat.Trade,"[Space] 打开" + (oxidizerMode ? "氧化剂" : "加油") + "窗口：站点="
                 + station.stationId + " 品类=" + st.fuelName + " 单价=" + st.price.ToString("0.00")
-                + " 容量=" + st.capacity.ToString("0.0") + "千克");
+                + " 容量=" + st.capacity.ToString("0.0") + st.unit);
         }
 
         // 燃料/氧化剂切换 + 氧化剂种类选择：每次点击重建窗口，复用同一套滑条与结算
@@ -297,7 +298,7 @@ namespace MoreFood_KFC
             TradeUi.Text("head", right, 16f, 12f, 208f, 26f, "预期结算", 16f, TradeUi.Accent, false);
             TradeUi.HLine("line1", right, 16f, 42f, 208f, TradeUi.Line);
             st.unitText = Line(right, 52f, st.oxidizerMode ? "氧化剂单价" : "燃料单价", "", TradeUi.TextMain, 14f);
-            st.addText = Line(right, 82f, st.oxidizerMode ? "补入量" : "加注量", "0 千克", TradeUi.TextMain, 14f);
+            st.addText = Line(right, 82f, st.oxidizerMode ? "补入量" : "加注量", "0 " + st.unit, TradeUi.TextMain, 14f);
             st.costText = Line(right, 112f, "本次花费", "0.00", TradeUi.Neg, 14f);
             TradeUi.HLine("line2", right, 16f, 142f, 208f, TradeUi.Line);
             st.walletSideText = Line(right, 152f, "星币余额", "0.00", TradeUi.Gold, 14f);

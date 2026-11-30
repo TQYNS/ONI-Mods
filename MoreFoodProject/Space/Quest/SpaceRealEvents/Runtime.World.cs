@@ -128,7 +128,8 @@ namespace MoreFood_KFC
             {
                 return false;
             }
-            return true;
+            // 刚生成的站点这一帧还没登记进格子（注册下一帧才生效），别家系统照样要避开
+            return !TradeStationManager.Occupies(c);
         }
 
         internal static AxialI HomePlanetCell()
