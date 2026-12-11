@@ -9,10 +9,13 @@ artifacts/
 # 游戏程序集与本地工具（不入库）
 dll/
 _tools/
+_ilprobe/
+_reflect/
 **/dll/
 
 # 备份
 **/_backup*/
+*.bak*
 
 # 二进制与调试文件
 *.dll
