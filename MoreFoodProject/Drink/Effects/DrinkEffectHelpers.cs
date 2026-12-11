@@ -437,7 +437,8 @@ namespace MoreFood_KFC
             if (traitId == "RadiationEater")
             {
                 RadiationEater eater = go.GetComponent<RadiationEater>();
-                if (eater != null) UnityEngine.Object.Destroy(eater);
+                // 禁用而非销毁：保留事件订阅，避免悬空引用刷 NRE
+                if (eater != null) eater.enabled = false;
             }
         }
 

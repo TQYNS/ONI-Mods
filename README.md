@@ -6,6 +6,7 @@
 
 - `EventFramework`：事件框架，提供事件契约、运行时、分发与版本管理、YAML 事件、UI、音频、存档、历史与奖励。
 - `MoreFoodProject`：「逐鹿星河」内容 Mod，包含食物、饮品、Buff、建筑、图鉴、星图贸易/战斗/探索、事件、UI、兼容与修复。
+  配方面板可在游戏内调整份数、耗时、热量偏移与食物品质，配置存于 Mod 目录 `data/recipe_tuning.json`。
 
 ## 相关链接
 

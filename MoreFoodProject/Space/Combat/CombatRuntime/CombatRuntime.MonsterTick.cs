@@ -373,7 +373,8 @@ namespace MoreFood_KFC
         {
             try
             {
-            if (!rt.leaveTargetSet)
+            // 目标没选或已失效（格无效 / 不在本区外沿 / 换了分区）→ 重挑，绝不拿旧目标硬走
+            if (!LeaveTargetUsable(rt))
             {
                 AxialI tgt = PickLeaveTarget(rt);
                 if (tgt == rt.Cell)
@@ -382,11 +383,14 @@ namespace MoreFood_KFC
                     if (IsEdgeCell(rt.Cell, rt.region))
                     {
                         EscapeMonster(rt);
+                        return;
                     }
+                    CountLeaveStuck(rt, "挑不到空闲边缘格");
                     return;
                 }
                 rt.leaveTargetSet = true;
                 rt.leaveTarget = tgt;
+                rt.leaveNav = null;   // 目标换了 → 距离场作废
             }
             if (rt.Cell == rt.leaveTarget)
             {
@@ -394,12 +398,200 @@ namespace MoreFood_KFC
                 return;
             }
             AxialI step;
-            if (PickToward(rt, rt.leaveTarget, out step))
+            if (TryLeaveStep(rt, out step))
             {
                 MoveMonster(rt, step);
+                rt.leaveStuck = 0;
+                return;
             }
+            CountLeaveStuck(rt, "离场路径不通");
             }
             catch (System.Exception e) { MFLog.HotFail("tick:CombatRuntime", e); }
+        }
+
+        // 离场重挑门限（拍，一拍 = 战斗节拍 5s）：连续这么多拍走不动就重挑一次目标
+        private const int LeaveStuckRetarget = 6;
+
+        // 离场清除门限（拍）：重挑过目标后仍连续这么多拍无进展 → 直接清除这只怪（否则它永远占名额）
+        private const int LeaveStuckPurge = 18;
+
+        // 离场距离场节点上限：BFS 只在重挑目标时跑一次，给硬上限避免极端地图上大幅遍历
+        private const int LeaveNavNodeLimit = 4096;
+
+        // 离场无进展累计：到顶先重挑一次目标（只重挑一次），再累计到顶就清除
+        private static void CountLeaveStuck(MonsterRuntime rt, string what)
+        {
+            SpaceZones z = StarMapVisuals.Zones;
+            if (z == null || !z.valid)
+            {
+                return;   // 分区算不出来时走不动是正常的（不是卡死），不累计、更不许清除
+            }
+            rt.leaveStuck++;
+            if (rt.leaveStuck < LeaveStuckRetarget)
+            {
+                return;
+            }
+            if (!rt.leaveRepicked)
+            {
+                rt.leaveRepicked = true;
+                rt.leaveStuck = 0;
+                AxialI tgt;
+                rt.leaveNav = null;
+                if (PickReachableLeaveTarget(rt, out tgt))
+                {
+                    rt.leaveTarget = tgt;
+                    rt.leaveTargetSet = true;
+                    MFLog.Warn(LogCat.Combat,"[Space] " + rt.def.name + " 离场无进展（" + what + "）→ 改走最近的可达外沿 "
+                        + SpaceCfg.Pos(tgt) + " @" + SpaceCfg.Pos(rt.Cell));
+                    return;
+                }
+                rt.leaveTargetSet = false;
+                MFLog.Warn(LogCat.Combat,"[Space] " + rt.def.name + " 离场无进展（" + what
+                    + "）且找不到可达外沿 @" + SpaceCfg.Pos(rt.Cell));
+                return;
+            }
+            if (rt.leaveStuck >= LeaveStuckPurge)
+            {
+                PurgeMonster(rt, "离场长期走不动（" + what + "）");
+            }
+        }
+
+        // 重挑一个"真的走得到"的边缘格：从当前格按空格 BFS，第一个碰到的外沿格就是最近的可达目标
+        private static bool PickReachableLeaveTarget(MonsterRuntime rt, out AxialI target)
+        {
+            target = rt.Cell;
+            ClusterGrid grid = ClusterGrid.Instance;
+            SpaceZones z = StarMapVisuals.Zones;
+            if (grid == null || z == null || !z.valid)
+            {
+                return false;
+            }
+            Queue<AxialI> open = new Queue<AxialI>();
+            HashSet<AxialI> seen = new HashSet<AxialI>();
+            open.Enqueue(rt.Cell);
+            seen.Add(rt.Cell);
+            int n = 0;
+            while (open.Count > 0 && n < LeaveNavNodeLimit)
+            {
+                AxialI cur = open.Dequeue();
+                n++;
+                if (cur != rt.Cell && IsEdgeCell(cur, rt.region))
+                {
+                    target = cur;
+                    return true;
+                }
+                for (int i = 0; i < 6; i++)
+                {
+                    AxialI c = SpaceCfg.Neighbor(cur, i);
+                    if (!seen.Add(c) || !TryStep(rt, c))
+                    {
+                        continue;
+                    }
+                    open.Enqueue(c);
+                }
+            }
+            return false;
+        }
+
+        // 离场目标复核：必须仍是本分区的可见外沿格（读档沿用目标、运行期防目标失效都靠它）
+        private static bool LeaveTargetUsable(MonsterRuntime rt)
+        {
+            if (!rt.leaveTargetSet)
+            {
+                return false;
+            }
+            AxialI tgt = rt.leaveTarget;
+            ClusterGrid grid = ClusterGrid.Instance;
+            if (grid == null || !grid.IsValidCell(tgt))
+            {
+                return false;
+            }
+            SpaceZones z = StarMapVisuals.Zones;
+            if (z == null || !z.valid)
+            {
+                return true;   // 分区没算出来时判不了，先放行：下一拍会再复核
+            }
+            if (rt.region == "sub" ? !z.IsSub(tgt) : (z.IsSub(tgt) || z.IsVoid(tgt)))
+            {
+                return false;
+            }
+            return IsEdgeCell(tgt, rt.region);
+        }
+
+        // 离场走一步：只走"离目标更近一步"的格（到目标步数严格减 1）⇒ 距离单调下降，绝不会两格之间来回跳
+        private static bool TryLeaveStep(MonsterRuntime rt, out AxialI step)
+        {
+            step = default(AxialI);
+            if (rt.leaveNav == null || !rt.leaveNav.ContainsKey(rt.Cell))
+            {
+                BuildLeaveNav(rt);
+            }
+            Dictionary<AxialI, int> nav = rt.leaveNav;
+            int cur;
+            if (nav == null || !nav.TryGetValue(rt.Cell, out cur))
+            {
+                return false;   // 目标不可达（被实体围住 / 目标格被占）：交给卡死计数处理
+            }
+            int best = int.MaxValue;
+            for (int i = 0; i < 6; i++)
+            {
+                AxialI c = SpaceCfg.Neighbor(rt.Cell, i);
+                int d;
+                if (!nav.TryGetValue(c, out d) || d != cur - 1)
+                {
+                    continue;
+                }
+                if (!TryStep(rt, c))
+                {
+                    continue;   // 距离场建好之后才出现的实体挡路：这拍换一格，换不了就等重挑
+                }
+                if (d < best)
+                {
+                    best = d;
+                    step = c;
+                }
+            }
+            return best != int.MaxValue;
+        }
+
+        // 离场距离场：从目标格反向 BFS，只穿可走空格（自己脚下那格要放行，否则自己这一步永远没得选）
+        private static void BuildLeaveNav(MonsterRuntime rt)
+        {
+            if (!rt.leaveTargetSet)
+            {
+                rt.leaveNav = null;
+                return;
+            }
+            if (rt.leaveNav == null)
+            {
+                rt.leaveNav = new Dictionary<AxialI, int>();
+            }
+            rt.leaveNav.Clear();
+            AxialI goal = rt.leaveTarget;
+            Queue<AxialI> open = new Queue<AxialI>();
+            rt.leaveNav[goal] = 0;
+            open.Enqueue(goal);
+            int seen = 0;
+            while (open.Count > 0 && seen < LeaveNavNodeLimit)
+            {
+                AxialI cur = open.Dequeue();
+                seen++;
+                int d = rt.leaveNav[cur];
+                for (int i = 0; i < 6; i++)
+                {
+                    AxialI c = SpaceCfg.Neighbor(cur, i);
+                    if (rt.leaveNav.ContainsKey(c))
+                    {
+                        continue;
+                    }
+                    if (c != rt.Cell && !TryStep(rt, c))
+                    {
+                        continue;
+                    }
+                    rt.leaveNav[c] = d + 1;
+                    open.Enqueue(c);
+                }
+            }
         }
 
         private static AxialI PickLeaveTarget(MonsterRuntime rt)
@@ -418,6 +610,10 @@ namespace MoreFood_KFC
             for (int t = 0; t < Mathf.Max(1, CombatDb.Shared.spawnEdgeTries); t++)
             {
                 AxialI c = list[UnityEngine.Random.Range(0, list.Count)];
+                if (!grid.IsValidCell(c))
+                {
+                    continue;
+                }
                 List<ClusterGridEntity> contents;
                 if (grid.cellContents.TryGetValue(c, out contents) && contents != null && contents.Count > 0)
                 {
@@ -466,6 +662,9 @@ namespace MoreFood_KFC
             }
             rt.state = MonsterState.Leaving;
             rt.leaveTargetSet = false;
+            rt.leaveStuck = 0;
+            rt.leaveRepicked = false;
+            rt.leaveNav = null;
         }
 
         private static void TickMonsterRegen(MonsterRuntime rt, float now)

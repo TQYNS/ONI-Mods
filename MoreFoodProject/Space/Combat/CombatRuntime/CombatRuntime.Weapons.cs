@@ -25,10 +25,15 @@ namespace MoreFood_KFC
                 return;
             }
             int d = SpaceCfg.Distance(craft.Location, target.Cell);
-            // Bug2：不再改写 selector 目的地（攻击不影响"选择目的地"）。
-
             Dictionary<string, float> dict = RocketAmmoDictionary.Build(craft);
             WarnAmmoWhitelistOnce(craft, dict);
+            // 射程外先靠近：MaintainChase 此前没有任何调用点，下令打远处目标会一直没人动，玩家只看到“点了没反应”
+            float bestRange = BestWeaponRange(craft, lo, dict);
+            if (bestRange > 0f && d > bestRange)
+            {
+                MaintainChase(craft, target, d, bestRange);
+            }
+            // Bug2：不再改写 selector 目的地（攻击不影响"选择目的地"）。
 
             List<int> queue = new List<int>();
             for (int i = 0; i < lo.weaponModuleIds.Count; i++)
@@ -123,6 +128,31 @@ namespace MoreFood_KFC
             }
             }
             catch (System.Exception e) { MFLog.HotFail("tick:CombatRuntime", e); }
+        }
+
+        // 已装炮台能打到的最大距离：按当前实际装填的弹种算（不含没装填的弹药）
+        private static float BestWeaponRange(Clustercraft craft, RocketLoadout lo, Dictionary<string, float> dict)
+        {
+            float best = 0f;
+            for (int i = 0; i < lo.weaponModuleIds.Count; i++)
+            {
+                ModuleDef wdef = CombatDb.FindModule(lo.weaponModuleIds[i]);
+                if (wdef == null || wdef.slotType != "weapon")
+                {
+                    continue;
+                }
+                AmmoDef ammo = ResolveCurrentAmmo(lo, i, wdef, dict);
+                if (ammo == null)
+                {
+                    continue;
+                }
+                float r = WeaponRange(craft, wdef, ammo);
+                if (r > best)
+                {
+                    best = r;
+                }
+            }
+            return best;
         }
 
         private static void MaintainChase(Clustercraft craft, MonsterRuntime target, int dist, float baseRange)
@@ -382,13 +412,49 @@ namespace MoreFood_KFC
             {
                 return;
             }
+            // 下令前先讲清为什么开不了火：无炮台/无匹配弹药时开火 Tick 会直接跳过，玩家只会觉得“点了没反应”
+            string why = CantFireReason(craft);
+            if (why != null)
+            {
+                TradeUi.Notify("无法开火", why);
+                return;
+            }
             st.orderedTargetUid = rt.uid;
             rt.ordered = true;
+            int dist = SpaceCfg.Distance(craft.Location, rt.Cell);
+            float range = AttackRangeOf(craft);
+            if (dist > range)
+            {
+                TradeUi.Notify("攻击", "目标在射程外（" + dist + " / " + Mathf.RoundToInt(range) + " 格），火箭正在靠近");
+            }
             // 下令只锁目标，不置交战态；lastAttackAt 仅由实际开火(FireOnce)写入
             // Bug2：不改写 selector 目的地 —— 攻击只设定目标，不干扰玩家"选择目的地"。
-            MFLog.Verbose(LogCat.Combat,"[Space] " + craft.Name + " 接到攻击指令：" + rt.def.name + "（" + rt.defId + "）@"
-                + SpaceCfg.Pos(rt.Cell) + "，进入射程即开火");
+            MFLog.Info(LogCat.Combat,"[Space] " + craft.Name + " 接到攻击指令：" + rt.def.name + "（" + rt.defId + "）@"
+                + SpaceCfg.Pos(rt.Cell) + " 距离 " + dist + " 格/射程 " + Mathf.RoundToInt(range) + " 格");
             RocketPanelScreen.RequestRebuild();   // 下令攻击 → 面板重建（出现交战区）
+        }
+
+        // 不能开火的原因（null = 能开火）：无炮台或没有匹配弹药时开火 Tick 会直接跳过，必须先告诉玩家
+        private static string CantFireReason(Clustercraft craft)
+        {
+            if (craft == null)
+            {
+                return "找不到这艘火箭";
+            }
+            if (craft.Status == Clustercraft.CraftStatus.Grounded)
+            {
+                return "火箭停在星球上，不在星图里";
+            }
+            RocketLoadout lo = RocketLoadout.Get(craft);
+            if (lo == null || lo.weaponModuleIds.Count == 0)
+            {
+                return "没有炮台模块：先在火箭装配里装一座导弹发射器";
+            }
+            if (!CanRocketFire(craft))
+            {
+                return "货舱里没有与炮台口径匹配的弹药";
+            }
+            return null;
         }
 
         internal static bool HasAliveQuestMonster(string questId)

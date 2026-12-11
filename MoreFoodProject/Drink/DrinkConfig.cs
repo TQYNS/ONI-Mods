@@ -601,6 +601,12 @@ namespace MoreFood_KFC
         private static readonly List<Entry> _buildings = new List<Entry>();
         private static readonly List<Entry> _scratch = new List<Entry>();
 
+        // 曼哈顿距离（格坐标 |dx|+|dy|）
+        private static float Manhattan(Vector3 a, Vector3 b)
+        {
+            return Mathf.Abs(a.x - b.x) + Mathf.Abs(a.y - b.y);
+        }
+
         // 登记一个"世界里的液体容器"（供桶装水来源查找）
         public static void Register(GameObject go)
         {
@@ -620,7 +626,7 @@ namespace MoreFood_KFC
             _buildings.RemoveAll(e => e == null || e.go == null || e.go == go);
         }
 
-        // 找最近的液体容器：用 filter 过滤出可当饮品的水
+        // 找最近的饮水机：按曼哈顿距离排队，依次取第一个可达目标
         public static Entry FindNearest(GameObject duplicant, int rotation, Func<DrinkData, bool> filter)
         {
             if (duplicant == null) return null;
@@ -630,7 +636,7 @@ namespace MoreFood_KFC
                 var e = _buildings[i];
                 if (e == null || e.go == null) continue;
                 if (filter != null && !filter(e.data)) continue;
-                // 新增：跳过已被短时排除的目标
+                // 跳过已被短时排除的目标
                 if (DrinkExclusionRegistry.IsExcluded(e.go)) continue;
                 _scratch.Add(e);
             }
@@ -639,12 +645,27 @@ namespace MoreFood_KFC
             Vector3 pos = duplicant.transform.position;
             _scratch.Sort(delegate (Entry a, Entry b)
             {
-                return (a.go.transform.position - pos).sqrMagnitude
-                    .CompareTo((b.go.transform.position - pos).sqrMagnitude);
+                return Manhattan(a.go.transform.position, pos)
+                    .CompareTo(Manhattan(b.go.transform.position, pos));
             });
-            int idx = rotation % _scratch.Count;
-            if (idx < 0) idx += _scratch.Count;
-            return _scratch[idx];
+            var navigator = duplicant.GetComponent<Navigator>();
+            for (int i = 0; i < _scratch.Count; i++)
+            {
+                if (navigator == null) return _scratch[i];
+                var cooler = _scratch[i].go.GetComponent<WaterCooler>();
+                var approachable = cooler as IApproachable;
+                if (approachable == null) return _scratch[i];
+                try
+                {
+                    if (navigator.GetNavigationCost(approachable) != -1) return _scratch[i];
+                }
+                catch (Exception e)
+                {
+                    MFLog.Exc(LogCat.Drink, e, "[MoreFood/Drink] 饮水机可达性检查异常（放行）");
+                    return _scratch[i];
+                }
+            }
+            return null;
         }
     }
 

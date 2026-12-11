@@ -2,6 +2,7 @@
 
 using System;
 using System.IO;
+using Newtonsoft.Json;
 using PeterHan.PLib.Options;
 
 namespace MoreFood_KFC
@@ -86,6 +87,16 @@ namespace MoreFood_KFC
                 }
                 return _liveSnapshot ?? Current;
             }
+        }
+
+        // 配方设置入口按钮：PLib 按分类名排序，「★」保证它排在设置页最前
+        [Option("配方设置",
+                "打开配方面板：全局批量与每份千卡偏移、各配方耗时与原料/产出份数；保存后重进游戏生效。",
+                "★配方")]
+        [JsonIgnore]
+        public System.Action<object> RecipeTuningButton
+        {
+            get { return delegate (object o) { RecipeTuningPanel.OpenFromMenu(); }; }
         }
 
         // 日志分级用两个勾选框表达（PLib 的枚举下拉 PComboBox 与游戏 TMP 不兼容，会崩设置页）

@@ -24,6 +24,9 @@ namespace MoreFood_KFC
 
             ManagementMenuGlowFix.Install(harmony);
 
+            // 内舱端口状态机护栏：火箭没有乘员舱时原版每帧空引用
+            RocketConduitStateGuard.Install(harmony);
+
             // 叙事者选择面板的「高级设置」注入（事件框架缺失时自行跳过）
             AdvancedSettingsInjector.Install(harmony);
 

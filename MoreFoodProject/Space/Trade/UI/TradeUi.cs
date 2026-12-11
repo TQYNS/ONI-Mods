@@ -1131,6 +1131,15 @@ namespace MoreFood_KFC
 
             public void OnPointerClick(UnityEngine.EventSystems.PointerEventData e)
             {
+                // Alt + 单击 = ALL：拉到合法端点，绕过 6 位手输上限
+                if (UnityEngine.Input.GetKey(UnityEngine.KeyCode.LeftAlt)
+                    || UnityEngine.Input.GetKey(UnityEngine.KeyCode.RightAlt))
+                {
+                    if (activeBox == this) { editing = false; buf = ""; }
+                    else if (activeBox != null) { activeBox.Commit(); }
+                    SelectAll();
+                    return;
+                }
                 if (activeBox == this && editing)
                 {
                     return;   // 已在编辑：重复点自己不清空已输入内容
@@ -1289,6 +1298,29 @@ namespace MoreFood_KFC
                 {
                     onCommit(v);
                 }
+            }
+
+            // Alt + 单击 = ALL：按当前方向拉到合法端点（负卖光 / 正买满 / 0 取量大侧）
+            private void SelectAll()
+            {
+                int lo, hi;
+                Range(out lo, out hi);
+                int target;
+                if (value < 0) target = lo;
+                else if (value > 0) target = hi;
+                else target = (-lo >= hi) ? lo : hi;
+                if (target == value)
+                {
+                    if (activeBox == this) activeBox = null;
+                    return;
+                }
+                value = target;
+                if (onCommit != null)
+                {
+                    onCommit(value);   // RefreshRowVisual 回写文本与颜色，并同步结算预览
+                }
+                if (activeBox == this) activeBox = null;
+                buf = "";
             }
 
             private void Update()

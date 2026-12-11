@@ -506,6 +506,24 @@ namespace MoreFood_KFC
         }
     }
 
+    // 攻击指针：星图格点击（TrySelect）拦截。原版选中实体/到达收尾都会把模式切走，只挂 SelectHex 会漏掉点击
+    [HarmonyPatch(typeof(ClusterMapHex), "TrySelect")]
+    internal static class CombatAttackHexClickPatch
+    {
+        private static bool Prefix(ClusterMapHex __instance)
+        {
+            try
+            {
+                return CombatTargeting.HandleHexClick(__instance);
+            }
+            catch (Exception e)
+            {
+                MFLog.Exc(LogCat.Combat, e, "[Space] 攻击选格处理失败（交回原版）");
+                return true;
+            }
+        }
+    }
+
     // 攻击模式收尾：离开 SelectDestination 模式即清状态（Esc/关图/火箭没了都走这里）
     [HarmonyPatch(typeof(ClusterMapScreen), "SetMode")]
     internal static class CombatModeExitPatch

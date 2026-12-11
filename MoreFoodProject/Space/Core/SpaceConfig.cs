@@ -486,15 +486,21 @@ namespace MoreFood_KFC
         {
             z.mainEdgeCells.Clear();
             z.subEdgeCells.Clear();
-            foreach (KeyValuePair<AxialI, List<ClusterGridEntity>> kv in grid.cellContents)
+            // 外沿格按几何环取：遍历 cellContents 只能拿到"有实体或有残留条目"的格，星球/小行星带占满就挑不出离开目标
+            List<AxialI> ring = AxialUtil.GetAllPointsWithinRadius(SpaceCfg.Mk(0, 0), z.visibleEdgeRing);
+            if (ring != null)
             {
-                AxialI c = kv.Key;
-                if (z.IsSub(c))
+                for (int i = 0; i < ring.Count; i++)
                 {
-                    continue;
-                }
-                if (SpaceCfg.Ring(c) == z.visibleEdgeRing)
-                {
+                    AxialI c = ring[i];
+                    if (SpaceCfg.Ring(c) != z.visibleEdgeRing)
+                    {
+                        continue;
+                    }
+                    if (z.IsSub(c) || !grid.IsValidCell(c))
+                    {
+                        continue;
+                    }
                     z.mainEdgeCells.Add(c);
                 }
             }

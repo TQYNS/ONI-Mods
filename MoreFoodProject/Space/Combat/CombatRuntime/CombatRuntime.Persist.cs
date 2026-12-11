@@ -30,6 +30,9 @@ namespace MoreFood_KFC
             save.monsterDeaggroUntil.Clear();
             save.monsterLeaveAt.Clear();      // 忘了清这两个 ⇒ 列表只增不减（读档读到陈年数据）
             save.monsterFleeUntil.Clear();
+            save.monsterLeaveTargetQ.Clear();
+            save.monsterLeaveTargetR.Clear();
+            save.monsterLeaveTargetSet.Clear();
             for (int i = 0; i < Monsters.Count; i++)
             {
                 MonsterRuntime rt = Monsters[i];
@@ -55,6 +58,9 @@ namespace MoreFood_KFC
                 save.monsterDeaggroUntil.Add(rt.deaggroUntil);
                 save.monsterLeaveAt.Add(rt.leaveAt);
                 save.monsterFleeUntil.Add(rt.fleeUntil);
+                save.monsterLeaveTargetQ.Add(rt.leaveTargetSet ? rt.leaveTarget.Q : 0);
+                save.monsterLeaveTargetR.Add(rt.leaveTargetSet ? rt.leaveTarget.R : 0);
+                save.monsterLeaveTargetSet.Add(rt.leaveTargetSet ? 1 : 0);
             }
             save.spawnerMainNextAt = MainSpawner != null ? MainSpawner.nextSpawnAt : 0f;
             save.spawnerSubNextAt = SubSpawner != null ? SubSpawner.nextSpawnAt : 0f;
@@ -171,6 +177,7 @@ namespace MoreFood_KFC
         private static int RestoreNewFormat(CombatSaveData save, float now, SpaceZones zones)
         {
             int kept = 0;
+            int purged = 0;
             for (int i = 0; i < save.combatMonsterIds.Count; i++)
             {
                 string defId = save.combatMonsterIds[i];
@@ -213,7 +220,27 @@ namespace MoreFood_KFC
                         : 0f);
                 float fleeUntil = GetAt(save.monsterFleeUntil, i, 0f);
                 rt.fleeUntil = fleeUntil > now ? fleeUntil : 0f;
+                // 离场目标：读档沿用原目标（重挑会让方向反转、卡在两格之间来回跳，见 星图.md P-34）；
+                // 老档没存目标（或目标已失效）⇒ 直接清除这只怪，别让它原地反复重挑/来回跳
+                if (rt.state == MonsterState.Leaving)
+                {
+                    AxialI tgt = SpaceCfg.Mk(GetAt(save.monsterLeaveTargetQ, i, 0), GetAt(save.monsterLeaveTargetR, i, 0));
+                    rt.leaveTarget = tgt;
+                    rt.leaveTargetSet = GetAt(save.monsterLeaveTargetSet, i, 0) != 0;
+                    if (!LeaveTargetUsable(rt))
+                    {
+                        purged++;
+                        PurgeMonster(rt, "读档后离场目标丢失");
+                        continue;
+                    }
+                    rt.leaveRepicked = false;
+                    rt.leaveStuck = 0;
+                }
                 kept++;
+            }
+            if (purged > 0)
+            {
+                MFLog.Warn(LogCat.Combat,"[Space] 读档清除离场失联怪物 " + purged + " 只（目标未入档或已失效，原版做法会原地反复重挑）");
             }
             return kept;
         }

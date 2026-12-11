@@ -46,6 +46,9 @@ namespace MoreFood_KFC
         internal string region;                 // "main" / "sub"
         internal AxialI leaveTarget;
         internal bool leaveTargetSet;
+        internal int leaveStuck;                // 离场连续无进展拍数（走成一格清零，到顶重挑/清除）
+        internal bool leaveRepicked;            // 本轮离场是否已因卡死重挑过目标（只重挑一次，仍卡死就清除）
+        internal Dictionary<AxialI, int> leaveNav;   // 离场距离场（到目标格的 BFS 步数；离场结束即释放）
 
         internal bool IsAlive
         {

@@ -111,6 +111,67 @@ namespace MoreFood_KFC
             return n;
         }
 
+        // 摘掉火箭侧所有指向这只怪的引用：攻击指令、交战态、迷你条、攻击箭头、追击目的地
+        private static void DetachCraftTargets(MonsterRuntime rt, string reason)
+        {
+            for (int i = 0; i < Crafts.Count; i++)
+            {
+                Clustercraft craft = Crafts[i];
+                if (craft == null)
+                {
+                    continue;
+                }
+                RocketCombatState st = craft.GetComponent<RocketCombatState>();
+                if (st == null || st.orderedTargetUid != rt.uid)
+                {
+                    continue;
+                }
+                st.ClearCombatState(reason);
+            }
+        }
+
+        // 直接清除一只怪（不按击杀结算、不掉落）：读档后离场目标丢失、离场长期走不动时用。
+        // 除销毁实体外，必须把指向它的引用全部摘干净：火箭攻击/交战态、迷你条、攻击箭头、仇恨、任务事件
+        internal static void PurgeMonster(MonsterRuntime rt, string reason)
+        {
+            if (rt == null || rt.resolved)
+            {
+                return;
+            }
+            rt.resolved = true;
+            AxialI cell = rt.Cell;
+            DetachCraftTargets(rt, "目标被清除（" + reason + "）");
+            rt.aggroCraft = null;
+            rt.aggroCraftName = "";
+            // 任务侧先说清楚：本任务下发的目标被清除 ⇒ 按"离场"结算，不留半挂任务
+            MonsterResolvedEvent ev = null;
+            if (!string.IsNullOrEmpty(rt.questId) && !string.IsNullOrEmpty(rt.ticket))
+            {
+                ev = new MonsterResolvedEvent();
+                ev.monsterId = rt.defId;
+                ev.questId = rt.questId;
+                ev.ticket = rt.ticket;
+                ev.cell = cell;
+                ev.resolution = MonsterResolution.Escaped;
+                ev.byCraft = null;
+            }
+            int index = Monsters.IndexOf(rt);
+            if (index >= 0)
+            {
+                RemoveMonsterAt(index);   // 统一移除出口：销毁实体 + 迷你条 + 名额通知
+            }
+            StarMapVisuals.RefreshEntityVisuals();
+            RocketPanelScreen.RequestRebuild();
+            MFLog.Warn(LogCat.Combat,"[Space] 清除星图生物 " + (rt.def != null ? rt.def.name : rt.defId)
+                + "（" + reason + "）@" + SpaceCfg.Pos(cell)
+                + (ev != null ? "，任务 " + rt.questId + " 按离场结算" : "")
+                + "；攻击/事件引用已摘除");
+            if (ev != null)
+            {
+                SpaceCombatBus.Publish(ev);
+            }
+        }
+
         internal static void EscapeMonster(MonsterRuntime rt)
         {
             if (rt == null || rt.resolved)
@@ -132,25 +193,8 @@ namespace MoreFood_KFC
             }
             MFLog.Verbose(LogCat.Combat,"[Space] " + (rt.def != null ? rt.def.name : rt.defId) + " 逃跑离场 @"
                 + SpaceCfg.Pos(cell) + "（不掉落）");
-            // 问题4+3：逃跑/离场必须通知所有瞄准它的火箭立即脱战 + 清攻击箭头，
-            for (int i = 0; i < Crafts.Count; i++)
-            {
-                Clustercraft craft = Crafts[i];
-                if (craft == null)
-                {
-                    continue;
-                }
-                RocketCombatState st = craft.GetComponent<RocketCombatState>();
-                if (st != null && st.orderedTargetUid == rt.uid)
-                {
-                    st.orderedTargetUid = 0;
-                    st.inCombat = false;
-                    st.disengageTimer = 0f;
-                    StopCraft(craft);
-                    CombatBars.RemoveCraft(craft);
-                    CombatArrow.Hide();   // 问题11：目标逃跑离场 → 收起自绘攻击箭头
-                }
-            }
+            // 问题4+3：逃跑/离场必须通知所有瞄准它的火箭立即脱战 + 清攻击箭头
+            DetachCraftTargets(rt, "目标已逃跑离场");
             int index = Monsters.IndexOf(rt);
             if (index >= 0)
             {

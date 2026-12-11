@@ -189,6 +189,14 @@ namespace MoreFood_KFC
         public List<float> monsterLeaveAt = new List<float>();
         [Serialize]
         public List<float> monsterFleeUntil = new List<float>();
+        // 离场目标（K18）：不带存档就会读档后重新随机挑，方向反转后可能卡在两格之间来回跳
+        [Serialize]
+        public List<int> monsterLeaveTargetQ = new List<int>();
+        [Serialize]
+        public List<int> monsterLeaveTargetR = new List<int>();
+        // 1 = 离场目标已选定；0 = 尚未选（老档没有这三列 ⇒ 读到 0，恢复时按"目标丢失"兜底）
+        [Serialize]
+        public List<int> monsterLeaveTargetSet = new List<int>();
 
         // 抽取器闹钟
         [Serialize]

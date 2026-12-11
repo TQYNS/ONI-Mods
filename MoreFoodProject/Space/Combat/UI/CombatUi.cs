@@ -48,6 +48,8 @@ namespace MoreFood_KFC
             WarpMode = false;
             TargetingCraft = craft;
             screen.ShowInSelectDestinationMode(selector);
+            MFLog.Info(LogCat.Space, "[Space] 进入攻击选点：" + craft.Name + " 射程 "
+                + Mathf.RoundToInt(CombatRuntime.AttackRangeOf(craft)) + " 格，能开火=" + CombatRuntime.CanRocketFire(craft));
             TradeUi.Notify("攻击", "点击目标怪物所在格下令（点空白格取消）");
         }
 
@@ -115,27 +117,22 @@ namespace MoreFood_KFC
             {
                 return true;
             }
-            object mode = screen.GetMode();
-            if (mode == null || mode.ToString() != "SelectDestination")
-            {
-                ExitTargeting("不在选点模式");
-                return true;
-            }
+            // 不再要求原版仍处于 SelectDestination：选中实体/到达收尾都会把模式切走，攻击指令仍按玩家意愿生效
             AxialI cell = hex.location;
             if (WarpMode)
             {
                 WarpRuntime.TryWarp(craft, cell);
+                ExitTargeting("跃迁选点完成");   // 先清状态：SetMode 后置会把模式切换记成“模式退出”，抢掉这条文案
                 ForceExitSelectMode(screen);
-                ExitTargeting("跃迁选点完成");
                 return false;
             }
             SpaceMonster monster = FindMonsterAt(cell);
             if (monster != null)
             {
                 CombatRuntime.OrderAttack(craft, monster);
+                ExitTargeting("已下令攻击 " + monster.Name);
                 // Bug2：不再自绘攻击箭头（原版选点模式自带箭头/高亮）。
                 ForceExitSelectMode(screen);
-                ExitTargeting("已下令攻击 " + monster.Name);
                 return false;
             }
             SpaceStation station = FindStationAt(cell);
@@ -147,9 +144,19 @@ namespace MoreFood_KFC
             {
                 TradeUi.Notify("该格没有攻击目标", "已退出攻击");
             }
-            ForceExitSelectMode(screen);
             ExitTargeting("无有效目标");
+            ForceExitSelectMode(screen);
             return false;
+        }
+
+        // 星图格点击入口（TrySelect）：攻击选点期间直接在这里结算，不依赖原版模式是否还在
+        internal static bool HandleHexClick(ClusterMapHex hex)
+        {
+            if (!Targeting)
+            {
+                return true;
+            }
+            return HandleSelectHex(ClusterMapScreen.Instance, hex);
         }
 
         // SetMode 是私有方法且参数是私有枚举 → 反射调 Default（比 TryHandleCancel 更干净，不触发额外事件）。

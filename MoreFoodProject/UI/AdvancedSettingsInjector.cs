@@ -113,6 +113,27 @@ namespace MoreFood_KFC
             AdvancedSettingsPanel.PutText("Label", go.transform,
                 "高级设置", 19f, new Color(0.937f, 0.945f, 0.960f, 1f),
                 TextAlignmentOptions.Center, 0f, 0f, w, h);
+
+            GameObject recipeBtn = EventUiKit.MakeNode("MoreFood_RecipeBtn", win);
+            EventUiKit.Place(recipeBtn, x - w - 8f, y, w, h);
+            Image rbg = recipeBtn.AddComponent<Image>();
+            rbg.sprite = UiSkin.Rounded(11);
+            rbg.type = Image.Type.Sliced;
+            rbg.color = new Color(0.196f, 0.310f, 0.400f, 1f);
+            rbg.raycastTarget = true;
+            Button rbtn = recipeBtn.AddComponent<Button>();
+            rbtn.targetGraphic = rbg;
+            rbtn.transition = Selectable.Transition.ColorTint;
+            var rc = rbtn.colors;
+            rc.normalColor = new Color(0.92f, 0.96f, 1f, 1f);
+            rc.highlightedColor = Color.white;
+            rc.pressedColor = new Color(0.85f, 0.92f, 1f, 1f);
+            rc.fadeDuration = 0.08f;
+            rbtn.colors = rc;
+            rbtn.onClick.AddListener(delegate { RecipeTuningPanel.Open(root); });
+            AdvancedSettingsPanel.PutText("Label", recipeBtn.transform,
+                "配方设置", 19f, new Color(0.937f, 0.945f, 0.960f, 1f),
+                TextAlignmentOptions.Center, 0f, 0f, w, h);
         }
 
         private static Transform FindDeep(Transform root, string name)

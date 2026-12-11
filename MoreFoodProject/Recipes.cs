@@ -93,7 +93,7 @@ namespace MoreFood_KFC
             Brew("GourmetCookingStation", 50.0f, ModStrings.RECIPES.BRAISEDBEEFINSOYSAUCE.DESC, 10)
                 .In("BeefMeat", 1.0f)  // ==[ERR:0]==
                 .In("SoySauce", 0.2f)  // ==[ERR:0]==
-                .In("Salt", 0.1f)  // ==[ERR:0]==
+                .In("TableSalt", 0.001f)  // ==[ERR:0]== 1 克食盐
                 .Out("BraisedBeefInSoySauce", 1.0f)  // ==[ERR:0]==
                 .Build();
             // 牛肉切块，冷水下锅焯透，撇净浮沫，捞出控水，锅里下油，姜片葱段爆香，牛肉块倒入煸炒，炒到表面收紧，加酱油上色，添大骨汤没过，大火烧开，转小火慢炖，炖到肉烂，下羽叶果薯，炖到薯块软糯，汤汁收浓，肉香浓郁，咸鲜醇厚，薯香清甜。

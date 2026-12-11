@@ -63,6 +63,9 @@
     <Compile Include="Plants.cs" />
     <Compile Include="PlantsConfig.cs" />
     <Compile Include="Recipes.cs" />
+    <Compile Include="RecipeTuning.cs" />
+    <Compile Include="RecipeTuningMath.cs" />
+    <Compile Include="RecipeTuningPanel.cs" />
     <Compile Include="RecipeScroll\RecipeScrollRegistry.cs" />
     <Compile Include="RecipeScroll\RecipeScrollItems.cs" />
     <Compile Include="RecipeScroll\RecipeScrollPatches.cs" />
@@ -228,6 +231,8 @@
     <Compile Include="Space\Patches\VanillaCollectorOverride.cs" />
     <Compile Include="Space\Patches\OxidizerTankInvalidItemPatch.cs" />
     <Compile Include="Space\Patches\SpaceBeltStoreHover.cs" />
+    <Compile Include="Space\Patches\RocketInteriorPortGuard.cs" />
+    <Compile Include="Space\Patches\RocketConduitStateGuard.cs" />
     <Compile Include="Space\Warp\WarpRuntime.cs" />
   </ItemGroup>
   <ItemGroup>
