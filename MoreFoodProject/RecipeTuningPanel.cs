@@ -15,7 +15,7 @@ namespace MoreFood_KFC
         private const float WinW = 869f;
         private const float WinH = 777f;
 
-        // 参考工程实测配色，分区之间用亮边区分
+        // 面板配色：底色 / 分区 / 按钮 / 标题，分区之间用亮边区分
         private static readonly Color ColPanel = new Color(0.196f, 0.212f, 0.259f, 1f);
         private static readonly Color ColZone = new Color(0.260f, 0.279f, 0.396f, 1f);
         private static readonly Color ColBtn = new Color(0.345f, 0.373f, 0.478f, 1f);
