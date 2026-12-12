@@ -72,7 +72,16 @@ namespace MoreFood_KFC
             Trait trait = Db.Get().traits.TryGet(traitId);
             if (trait == null) return false;
             traits.Add(trait);
+            EnableTraitComponent(go, traitId);   // 之前移除时只禁用没销毁，再拿到同一特质要启用回来
             return true;
+        }
+
+        // 特质附带的组件：移除特质时只禁用（见 RemoveTraitAndComponent），加回来时对应启用
+        private static void EnableTraitComponent(GameObject go, string traitId)
+        {
+            if (traitId != "RadiationEater") return;
+            RadiationEater eater = go.GetComponent<RadiationEater>();
+            if (eater != null) eater.enabled = true;
         }
 
         // 从目标身上移除指定特质
