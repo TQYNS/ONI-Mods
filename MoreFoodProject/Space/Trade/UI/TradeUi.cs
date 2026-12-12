@@ -11,6 +11,8 @@ namespace MoreFood_KFC
     internal static class TradeUi
     {
         // 重新设计：配色/圆角对齐 MoreFood 的「时间历史」面板（深海军蓝 + 金 + 青）
+        // 数量步长：修饰键按住时一步到底，Alt 与 Shift/Ctrl 走同一个 Step() 判定
+        internal const int FullStep = 1000000;
         internal static readonly Color BgRoot = new Color32(14, 22, 38, 247);
         internal static readonly Color Panel = new Color32(27, 42, 71, 255);
         internal static readonly Color PanelAlt = new Color32(22, 33, 54, 235);
@@ -979,6 +981,12 @@ namespace MoreFood_KFC
                 {
                     return;
                 }
+                if (UnityEngine.Input.GetKey(UnityEngine.KeyCode.LeftAlt)
+                    || UnityEngine.Input.GetKey(UnityEngine.KeyCode.RightAlt))
+                {
+                    onStep(dir * FullStep);   // Alt：加号买满 / 减号卖光，回调里已按行区间钳制
+                    return;
+                }
                 int mult = 1;
                 if (UnityEngine.Input.GetKey(UnityEngine.KeyCode.LeftShift)
                     || UnityEngine.Input.GetKey(UnityEngine.KeyCode.RightShift))
@@ -1117,7 +1125,7 @@ namespace MoreFood_KFC
         }
 
         internal sealed class NumberBox : MonoBehaviour, UnityEngine.EventSystems.IPointerClickHandler,
-            UnityEngine.EventSystems.IPointerDownHandler, UnityEngine.EventSystems.IDragHandler
+            UnityEngine.EventSystems.IDragHandler
         {
             private static NumberBox activeBox;
             internal System.Action<int> onCommit;
@@ -1129,48 +1137,18 @@ namespace MoreFood_KFC
             private bool editing;
             private string buf = "";
             private float dragAcc;
-            private bool altHandled;   // 本次按下已走 Alt 全量：抬起时那次 Click 不再重复处理
-            private bool altHold;      // 本次按下期间屏蔽拖动，避免全量后又被拖动改回一档
-
-            // Alt 是否按住：单击判定与拖动步进共用（左右 Alt 都认）
-            internal static bool AltHeld()
-            {
-                return UnityEngine.Input.GetKey(UnityEngine.KeyCode.LeftAlt)
-                    || UnityEngine.Input.GetKey(UnityEngine.KeyCode.RightAlt);
-            }
-
-            // 按下即判定：Click 要等抬起才派发，按住 Alt 点完后先松 Alt 会读不到，按下这一步最可靠
-            public void OnPointerDown(UnityEngine.EventSystems.PointerEventData e)
-            {
-                try
-                {
-                if (!AltHeld())
-                {
-                    return;
-                }
-                altHandled = true;
-                altHold = true;
-                if (activeBox == this) { editing = false; buf = ""; }
-                else if (activeBox != null) { activeBox.Commit(); }
-                AltAll("按下");
-                }
-                catch (Exception ex) { MFLog.HotFail("pointer:TradeUi", ex); }
-            }
 
             public void OnPointerClick(UnityEngine.EventSystems.PointerEventData e)
             {
-                // 按下那一步已经全量过，这次 Click 只清标记
-                if (altHandled)
-                {
-                    altHandled = false;
-                    return;
-                }
-                // Alt + 单击 = ALL：拉到合法端点，绕过 6 位手输上限
-                if (AltHeld())
+                // Alt + 单击 = ALL：Step() 判出全量就按当前方向拉到端点（与拖动、加减按钮同一判定）
+                if (Step() >= FullStep)
                 {
                     if (activeBox == this) { editing = false; buf = ""; }
                     else if (activeBox != null) { activeBox.Commit(); }
-                    AltAll("单击");
+                    int lo, hi;
+                    Range(out lo, out hi);
+                    bool toLow = value < 0 || (value == 0 && -lo >= hi);
+                    Apply(toLow ? -FullStep : FullStep);
                     return;
                 }
                 if (activeBox == this && editing)
@@ -1256,10 +1234,6 @@ namespace MoreFood_KFC
 
             public void OnDrag(UnityEngine.EventSystems.PointerEventData e)
             {
-                if (altHold)
-                {
-                    return;   // Alt 全量后手指还在拖：不再按位移改数值
-                }
                 if (editing)
                 {
                     return;   // 编辑态下拖动不改数值，避免边打字边跳
@@ -1308,6 +1282,11 @@ namespace MoreFood_KFC
 
             private static int Step()
             {
+                if (UnityEngine.Input.GetKey(UnityEngine.KeyCode.LeftAlt)
+                    || UnityEngine.Input.GetKey(UnityEngine.KeyCode.RightAlt))
+                {
+                    return FullStep;   // Alt：一次到端点，落地时由钳制收入区间
+                }
                 if (UnityEngine.Input.GetKey(UnityEngine.KeyCode.LeftShift)
                     || UnityEngine.Input.GetKey(UnityEngine.KeyCode.RightShift))
                 {
@@ -1337,39 +1316,10 @@ namespace MoreFood_KFC
                 }
             }
 
-            // Alt 全量：按当前方向拉到合法端点（负卖光 / 正买满 / 0 取量大侧）
-            internal void AltAll(string via)
-            {
-                int lo, hi;
-                Range(out lo, out hi);
-                int target;
-                if (value < 0) target = lo;
-                else if (value > 0) target = hi;
-                else target = (-lo >= hi) ? lo : hi;
-                if (target != value)
-                {
-                    value = target;
-                    if (onCommit != null)
-                    {
-                        onCommit(value);   // RefreshRowVisual 回写文本与颜色，并同步结算预览
-                    }
-                    buf = "";
-                }
-                if (activeBox == this) activeBox = null;
-                // 每次全量都留一行：能确认到底是没触发，还是触发后区间本来就只有这一个值
-                MFLog.Info(LogCat.Trade, "[Trade] Alt 全量（" + via + "）" + (rowId ?? "")
-                    + " 结果=" + value + " 区间=[" + lo + "," + hi + "]");
-            }
-
             private void Update()
             {
                 try
                 {
-                // 松开鼠标后解除拖动屏蔽（Alt 全量的那一次点击到此结束）
-                if (altHold && !UnityEngine.Input.GetMouseButton(0))
-                {
-                    altHold = false;
-                }
                 if (!editing)
                 {
                     return;
@@ -1462,24 +1412,6 @@ namespace MoreFood_KFC
                     activeBox = null;
                 }
                 buf = "";
-            }
-        }
-
-        // 行背景：Alt + 单击整行 = 该行数量拉到合法端点（数字框之外的空白处也认）
-        internal sealed class RowAltAll : MonoBehaviour, UnityEngine.EventSystems.IPointerClickHandler
-        {
-            internal NumberBox box;
-
-            public void OnPointerClick(UnityEngine.EventSystems.PointerEventData e)
-            {
-                try
-                {
-                if (box != null && NumberBox.AltHeld())
-                {
-                    box.AltAll("行");
-                }
-                }
-                catch (Exception ex) { MFLog.HotFail("pointer:TradeUi", ex); }
             }
         }
 

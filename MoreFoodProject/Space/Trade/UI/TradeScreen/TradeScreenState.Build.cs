@@ -266,7 +266,6 @@ namespace MoreFood_KFC
                 0f, y, 740f, 34f).gameObject;
             Image rowBg = TradeUi.RoundPanel("bg", row.transform, 6f, 0f, 728f, 34f, 4,
                 (Mathf.RoundToInt(y / 34f) & 1) == 1 ? TradeUi.RowInB : TradeUi.RowIn);
-            rowBg.raycastTarget = true;   // 行空白也要能接 Alt 单击；普通点击没有处理者，不影响原有交互
 
             Color iconTint;
             Sprite icon = TradeUi.ItemSprite(id, out iconTint);
@@ -308,8 +307,6 @@ namespace MoreFood_KFC
             nb.min = sellFloor;
             nb.max = buyCeil;
             nb.onCommit = delegate(int val) { SetAmountLive(id, val); };
-            TradeUi.RowAltAll raa = rowBg.gameObject.AddComponent<TradeUi.RowAltAll>();
-            raa.box = nb;
             RowRef rr = new RowRef();
             rr.id = id;
             rr.amount = amountText;
